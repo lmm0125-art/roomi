@@ -395,8 +395,8 @@ await test('탑: 같은 입력이면 같은 덱(GET/POST 가 같은 문장을 �
 
 // ---------- 6. 버전 일관성 ----------
 // 현재 릴리스 minor. 버전을 올릴 때 package.json · index.html · HANDOFF.md 와 함께 이 값도 올린다.
-const CURRENT_MINOR = '1.87';
-await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.87)를 가리키고 서로 같다', async () => {
+const CURRENT_MINOR = '1.88';
+await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.88)를 가리키고 서로 같다', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const hand = fs.readFileSync(path.join(ROOT, 'HANDOFF.md'), 'utf8');
@@ -412,6 +412,157 @@ await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리�
   // ?v= 캐시 버스터는 세 곳이 같아야 한다(HANDOFF §10)
   const busters = [...html.matchAll(/\?v=([\w]+)/g)].map(m => m[1]);
   assert.ok(busters.length >= 3 && new Set(busters).size === 1, `?v= 불일치: ${busters}`);
+});
+
+// ---------- 14. 루미 원정대 엔진 (lib/expedition.js) ----------
+const EX = await import('../lib/expedition.js');
+const EXD = await import('../lib/expedition-data.js');
+const EX_POOL = ['분수의 덧셈', '변수', '자석', '소수', '조건문'];
+function exMap(seed = 4242, fog = {}) {
+  const map = EX.genMap(seed, EX_POOL, fog);
+  const deck = [];
+  for (const t of EX_POOL) {
+    deck.push({ id: '정의:' + t, topic: t, type: '정의', text: t + ' 정의' });
+    deck.push({ id: '예시:' + t, topic: t, type: '예시', text: t + ' 예시' });
+  }
+  deck.push({ id: '반례:' + EX_POOL[0], topic: EX_POOL[0], type: '반례', text: '반례 문장' });
+  map.deck = deck;
+  return map;
+}
+await test('원정: 같은 주·같은 주제 목록이면 지도가 항상 같다', async () => {
+  const seed = EX.seedOf('2026-11-30');
+  assert.equal(EX.weekKeyOf('2026-11-30'), '2026-11-30');
+  assert.equal(EX.weekKeyOf('2026-12-03'), '2026-11-30');   // 목요일 → 그 주 월요일
+  assert.deepEqual(EX.genMap(seed, EX_POOL, {}), EX.genMap(seed, EX_POOL, {}));
+});
+await test('원정: 모든 노드는 길이 이어지고 시작에서 보스까지 갈 수 있다', async () => {
+  for (let s = 1; s <= 30; s++) {
+    const m = exMap(s * 977);
+    for (const n of m.nodes) {
+      if (n.id !== 'start') assert.ok(m.edges.some(e => e[1] === n.id), `들어오는 길 없음: ${n.id}`);
+      if (n.id !== 'boss') assert.ok(m.edges.some(e => e[0] === n.id), `나가는 길 없음: ${n.id}`);
+    }
+    let frontier = ['start']; const seen = new Set(frontier);
+    while (frontier.length) {
+      const next = [];
+      for (const f of frontier) for (const e of m.edges) if (e[0] === f && !seen.has(e[1])) { seen.add(e[1]); next.push(e[1]); }
+      frontier = next;
+    }
+    assert.ok(seen.has('boss'), `보스에 갈 수 없음 seed=${s}`);
+  }
+});
+await test('원정: 1층은 몬스터, 제단은 하나 이상, 3·4층에 야영지가 있다', async () => {
+  for (let s = 1; s <= 30; s++) {
+    const m = exMap(s * 131);
+    const byLayer = (L) => m.nodes.filter(n => n.layer === L);
+    assert.ok(byLayer(1).every(n => n.type === 'monster'), '1층 몬스터 아님');
+    assert.ok(m.nodes.some(n => n.type === 'altar'), '제단 없음');
+    assert.ok(byLayer(3).concat(byLayer(4)).some(n => n.type === 'camp'), '3·4층 야영지 없음');
+  }
+});
+await test('원정: 보기(view)에는 주장의 참·거짓이 들어 있지 않다', async () => {
+  const m = exMap();
+  let st = EX.newState(m, 1);
+  st = EX.applyAction(st, m, { type: 'move', to: m.edges.find(e => e[0] === 'start')[1] }).state;
+  const json = JSON.stringify(EX.viewOf(st, m));
+  assert.ok(!json.includes('isTrue') && !json.includes('"truth"'), '참 · 거짓 정보가 보기에 있다');
+  assert.ok(EX.viewOf(st, m).room.claim, '현재 주장 문장이 없다');
+});
+await test('원정: 틀린 주장에 같은 주제 반례 카드 → 몬스터 HP 3 감소, 하트는 그대로', async () => {
+  const m = exMap();
+  const mon = m.edges.find(e => e[0] === 'start')[1];
+  let st = EX.newState(m, 1);
+  st = EX.applyAction(st, m, { type: 'move', to: mon }).state;
+  const r = st.room;
+  const card = m.deck.find(c => c.topic === r.topic && c.type === '반례') || m.deck.find(c => c.topic === r.topic);
+  if (!r.hand.includes(card.id)) r.hand[0] = card.id;   // 테스트에서 손패를 고정
+  const hp0 = r.hp, hearts0 = st.hearts;
+  const out = EX.applyAction(st, m, { type: 'play', cardId: card.id });
+  assert.equal(out.result.correct, true);
+  assert.equal(out.state.room.hp, hp0 - out.result.damage);
+  assert.equal(out.state.hearts, hearts0);
+});
+await test('원정: 틀린 주장을 인정하면 하트 1 감소, 맞는 주장을 인정하면 피해 1', async () => {
+  const m = exMap();
+  let st = EX.newState(m, 1);
+  st = EX.applyAction(st, m, { type: 'move', to: m.edges.find(e => e[0] === 'start')[1] }).state;
+  const wrong = EX.applyAction(st, m, { type: 'admit' });
+  assert.equal(wrong.result.correct, false);
+  assert.equal(wrong.state.hearts, st.hearts - 1);
+  // 맞는 주장은 두 번째 주장(인덱스 1)
+  let st2 = { ...st, room: { ...st.room, claimIdx: 1 } };
+  const right = EX.applyAction(st2, m, { type: 'admit' });
+  assert.equal(right.result.correct, true);
+  assert.equal(right.result.damage, 1);
+  assert.equal(right.state.hearts, st.hearts);
+});
+await test('원정: 연결되지 않은 노드로는 갈 수 없고, 방 안에서도 못 간다', async () => {
+  const m = exMap();
+  let st = EX.newState(m, 1);
+  assert.throws(() => EX.applyAction(st, m, { type: 'move', to: 'boss' }), EX.RuleError);
+  st = EX.applyAction(st, m, { type: 'move', to: m.edges.find(e => e[0] === 'start')[1] }).state;
+  assert.throws(() => EX.applyAction(st, m, { type: 'move', to: 'boss' }), EX.RuleError);
+});
+await test('원정: 하트가 0이 되면 판이 지고, 그 뒤 행동은 거절된다', async () => {
+  const m = exMap();
+  let st = EX.newState(m, 1);
+  st = EX.applyAction(st, m, { type: 'move', to: m.edges.find(e => e[0] === 'start')[1] }).state;
+  st.hearts = 1;
+  const lost = EX.applyAction(st, m, { type: 'admit' });
+  assert.equal(lost.state.status, 'lost');
+  assert.throws(() => EX.applyAction(lost.state, m, { type: 'admit' }), EX.RuleError);
+});
+await test('원정: 이벤트 로그를 다시 재생하면 같은 상태가 나온다', async () => {
+  const m = exMap();
+  const events = [];
+  let st = EX.newState(m, 2);
+  const step = (action, ctx) => { events.push({ action, ctx: ctx || {} }); st = EX.applyAction(st, m, action, ctx).state; };
+  step({ type: 'move', to: m.edges.find(e => e[0] === 'start')[1] });
+  step({ type: 'admit' });
+  step({ type: 'admit' });
+  assert.deepEqual(EX.replay(m, 2, events), st);
+});
+await test('원정: 제단은 설명이 검증돼야 점수와 반례 카드를 준다', async () => {
+  const m = exMap();
+  const altar = m.nodes.find(n => n.type === 'altar');
+  let st = EX.newState(m, 1);
+  // 제단까지 길을 억지로 열어 준다(테스트 전용)
+  st.node = 'start'; st.visited = ['start', altar.id];
+  st.room = { kind: 'altar', node: altar.id, topic: altar.topic, done: false };
+  const ok = EX.applyAction(st, m, { type: 'altar' }, { verified: true });
+  assert.equal(ok.state.score, 120);
+  assert.deepEqual(ok.result.deckAdd, { topic: altar.topic, type: '반례' });
+  const bad = EX.applyAction(st, m, { type: 'altar' }, { verified: false });
+  assert.equal(bad.state.score, 0);
+  assert.equal(bad.result.deckAdd, undefined);
+});
+await test('원정: 조각 3개를 모으면 하트가 1 회복되고, 같은 조각은 두 번 못 줍는다', async () => {
+  const m = exMap();
+  let st = EX.newState(m, 1);
+  st.hearts = 2;
+  st = EX.applyAction(st, m, { type: 'shard', idx: 0 }).state;
+  st = EX.applyAction(st, m, { type: 'shard', idx: 1 }).state;
+  st = EX.applyAction(st, m, { type: 'shard', idx: 2 }).state;
+  assert.equal(st.hearts, 3);
+  assert.throws(() => EX.applyAction(st, m, { type: 'shard', idx: 2 }), EX.RuleError);
+});
+await test('원정: 등급이 높을수록 하트가 적다(등급 1 = 5, 등급 5 = 3)', async () => {
+  assert.equal(EX.newState(exMap(), 1).hearts, 5);
+  assert.equal(EX.newState(exMap(), 5).hearts, 3);
+  assert.equal(EX.newState(exMap(), 99).grade, 1);
+});
+await test('원정: 주제 목록은 등불이 흐린 주제부터, 5개 이상으로 채운다', async () => {
+  const pool = EX.topicPool({ lamps: [{ topic: '자석', decay: 80 }, { topic: '없는주제', decay: 99 }], mastery: {}, codex: [] });
+  assert.equal(pool[0], '자석');
+  assert.ok(pool.length >= 5 && pool.every(t => EXD.TOPICS[t]), '주제 목록이 이상하다');
+});
+await test('원정: 콘텐츠는 주제 12개, 모든 주제에 틀린 주장 3·맞는 주장 2·반례가 있다', async () => {
+  const keys = Object.keys(EXD.TOPICS);
+  assert.equal(keys.length, 12);
+  for (const k of keys) {
+    const t = EXD.TOPICS[k];
+    assert.equal(t.wrong.length, 3, k); assert.equal(t.truth.length, 2, k); assert.ok(t.counter, k);
+  }
 });
 
 // ---------- 결과 ----------

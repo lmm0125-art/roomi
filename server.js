@@ -14,6 +14,8 @@ const express = require('express');
 // DB 경로: 환경변수 DB_PATH 우선(배포 시 데이터 보존용), 기본은 프로젝트 폴더
 // ★ 2026-11-27 (v1.82): 순수 학습 규칙 — lib/learning-rules.js (테스트가 직접 검증한다).
 const LR = require('./lib/learning-rules.js');
+const EXP = require('./lib/expedition.js');          // 루미 원정대 순수 엔진 (2026-11-30)
+const EXPD = require('./lib/expedition-data.js');   // 원정대 콘텐츠
 const { daysBetween, fogStability, fogDecay, isGotIt, koIraNeun, koJosaFix, fogEscapeRe, l1LineFor,
   fogFlipAt, fogDayHash, TOWER_FLOOR_MAX } = LR;
 const db = new DatabaseSync(process.env.DB_PATH || path.join(__dirname, 'roomi.db'));
@@ -724,6 +726,50 @@ db.exec(`CREATE TABLE IF NOT EXISTS season_claims(
 // ★ 일일 카운터(멱등 테이블) — 하루 단위 횟수 제한용.
 //   계획 refresh 남발·부모 인증 무차별 대입 등 «LLM 예산/보호 우회» 를 막는 데 쓴다.
 //   (user_id, day, kind) 가 기본키라 UPSERT 로 안전하게 증가시킬 수 있다.
+// ───────── 루미 원정대 (2026-11-30) ─────────
+//   expedition_runs: 한 판의 요약 · map_json 은 시작할 때의 지도 + 덱 스냅샷(바뀌지 않음)
+//   run_events: 턴 로그. 상태는 이 로그를 다시 재생해 만든다(점수 검증 · 부정 방지)
+//   expedition_deck: 아이의 카드(정의·예시·비유·반례). 도감·설명 검증에서 생긴다
+//   expedition_progress: 최고 등급 · 최고 점수 · 승리 수
+db.exec(`CREATE TABLE IF NOT EXISTS expedition_runs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  week TEXT NOT NULL,
+  grade INTEGER NOT NULL DEFAULT 1,
+  seed INTEGER NOT NULL,
+  map_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  hearts INTEGER NOT NULL,
+  score INTEGER NOT NULL DEFAULT 0,
+  node TEXT NOT NULL DEFAULT 'start',
+  started_at TEXT DEFAULT (datetime('now','+9 hours')),
+  ended_at TEXT
+)`);
+try{ db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_exp_active ON expedition_runs(user_id) WHERE status='active'"); }catch(e){ console.log('⚠️ expedition active index:', e.message); }
+try{ db.exec('CREATE INDEX IF NOT EXISTS idx_exp_rank ON expedition_runs(week, score DESC)'); }catch(e){}
+db.exec(`CREATE TABLE IF NOT EXISTS run_events(
+  run_id INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  ctx TEXT NOT NULL DEFAULT '{}',
+  ts TEXT DEFAULT (datetime('now','+9 hours')),
+  PRIMARY KEY(run_id, seq),
+  FOREIGN KEY(run_id) REFERENCES expedition_runs(id)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS expedition_deck(
+  user_id INTEGER NOT NULL,
+  topic TEXT NOT NULL,
+  type TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'starter',
+  created_at TEXT DEFAULT (datetime('now','+9 hours')),
+  PRIMARY KEY(user_id, topic, type)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS expedition_progress(
+  user_id INTEGER PRIMARY KEY,
+  max_grade INTEGER NOT NULL DEFAULT 1,
+  best_score INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS daily_counters(
   user_id INTEGER NOT NULL,
   day TEXT NOT NULL,
@@ -2285,7 +2331,9 @@ function wipeUserData(uid){
     // ★ 2026-11-28: 하루 카운터(탑 종료·도전 횟수·PIN 실패 등)와 새 내구성 표도 함께 지운다.
     //   예전엔 빠져 있어서 데모 초기화 뒤에도 «오늘의 탑은 끝» 같은 기록이 남았다.
     'daily_counters', 'teach_pending', 'teach_upgrades', 'parent_sessions',
+    'expedition_runs', 'expedition_deck', 'expedition_progress',   // ★ 2026-11-30 원정대
   ];
+  try{ db.prepare('DELETE FROM run_events WHERE run_id IN (SELECT id FROM expedition_runs WHERE user_id=?)').run(uid); }catch(e){}
   for(const t of USER_TABLES){
     try{ db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(uid); }catch(e){}
   }
@@ -4907,6 +4955,11 @@ function nextActionFor(uid){
       if(fogCount > 0) return { kind:'tower', fogCount };
     }catch(e){}
   }
+  // 1-2) ★ 2026-11-30 주말 원정: 토·일이고 이번 주에 끝낸 원정이 없으면 원정을 내민다(탑 다음 순서).
+  const kstDow = new Date(Date.now() + 9 * 3600 * 1000).getUTCDay();
+  if((kstDow === 0 || kstDow === 6) && !db.prepare("SELECT 1 FROM expedition_runs WHERE user_id=? AND week=? AND status IN ('won','lost')").get(uid, EXP.weekKeyOf(day))){
+    return { kind:'expedition', title:'이번 주 원정 떠나기', reason:'주말엔 긴 원정을 떠나기 좋아요', cta:'원정 떠나기', target:'expedition' };
+  }
   // 2) 가장 약한 개념(마스터리) 또는 최근에 막힌 개념이 있으면 그 문제부터.
   if(focus){
     return { kind:'stuck', title:`«${focus.subject}» 한 문제만 같이 풀기`,
@@ -7401,6 +7454,212 @@ function campState(uid, day){
       body:j.body, score:j.score, lamps:j.lamps, spares:j.spares, ts:j.ts }))
   };
 }
+// ───────── 루미 원정대 API (2026-11-30) ─────────
+//   규칙은 lib/expedition.js 가 맡는다. 여기서는 «읽기 → 엔진 → 쓰기» 만 한다.
+//   점수·하트는 클라이언트가 보낸 값을 믿지 않는다: 모든 상태는 run_events 를 다시 재생해 만든다.
+const EXP_START_LIMIT = 2;                     // 하루 원정 시작 횟수
+const kstNow = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+function expProgress(uid){
+  db.prepare('INSERT OR IGNORE INTO expedition_progress(user_id) VALUES(?)').run(uid);
+  return db.prepare('SELECT * FROM expedition_progress WHERE user_id=?').get(uid);
+}
+function expActiveRow(uid){
+  return db.prepare("SELECT id, week FROM expedition_runs WHERE user_id=? AND status='active'").get(uid) || null;
+}
+function expLoad(runId){
+  const row = db.prepare('SELECT * FROM expedition_runs WHERE id=?').get(runId);
+  if(!row) return null;
+  const map = JSON.parse(row.map_json);
+  const evs = db.prepare('SELECT action, ctx FROM run_events WHERE run_id=? ORDER BY seq').all(runId)
+    .map(e => ({ action: JSON.parse(e.action), ctx: JSON.parse(e.ctx || '{}') }));
+  const state = EXP.replay(map, row.grade, evs);
+  return { row, map, state, count: evs.length };
+}
+// 아이의 덱: 정의·예시는 지식 카드 문장, 비유는 비유 문장, 반례는 콘텐츠의 반례 문장
+function expDeckFor(uid){
+  const rows = db.prepare('SELECT topic, type FROM expedition_deck WHERE user_id=?').all(uid);
+  return rows.filter(r => EXPD.TOPICS[r.topic]).map(r => {
+    const t = EXPD.TOPICS[r.topic];
+    let text = '';
+    if(r.type === '반례') text = t.counter;
+    else {
+      const kc = db.prepare('SELECT concept, example, analogy FROM knowledge_cards WHERE topic=? LIMIT 1').get(r.topic);
+      if(kc) text = r.type === '정의' ? kc.concept : r.type === '예시' ? kc.example : kc.analogy;
+    }
+    return { id: r.type + ':' + r.topic, topic: r.topic, type: r.type, text: String(text || t.truth[0]) };
+  });
+}
+function expPoolFor(uid){
+  const lamps = (lampsFor(uid).lamps || []).map(l => ({ topic: l.topic, decay: l.decay }));
+  const mastery = {};
+  for(const r of db.prepare('SELECT topic, score FROM concept_mastery WHERE user_id=?').all(uid)) mastery[r.topic] = Number(r.score) || 0;
+  const codex = db.prepare('SELECT kc.topic AS topic FROM game_codex g JOIN knowledge_cards kc ON kc.id=g.card_id WHERE g.user_id=?').all(uid).map(r => r.topic);
+  const pool = EXP.topicPool({ lamps, mastery, codex });
+  const fog = {};
+  for(const l of lamps) fog[l.topic] = Math.max(fog[l.topic] || 0, l.decay || 0);
+  return { pool, fog };
+}
+function expRunView(L){
+  return Object.assign({ runId: L.row.id, week: L.row.week }, EXP.viewOf(L.state, L.map));
+}
+// 클라이언트 행동에서 알려진 칸만 남긴다(저장·재생에 쓰는 모양을 고정)
+function expCleanAction(a){
+  const o = { type: String(a.type) };
+  for(const k of ['to','cardId','score','idx','choice']) if(a[k] !== undefined) o[k] = a[k];
+  return o;
+}
+
+app.get('/api/expedition/state', (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const week = EXP.weekKeyOf(today());
+  const prog = expProgress(u.id);
+  const active = expActiveRow(u.id);
+  let activeView = null;
+  if(active && active.week === week){
+    const L = expLoad(active.id);
+    activeView = { runId: active.id, grade: L.row.grade, hearts: L.state.hearts, score: L.state.score };
+  }
+  const mine = db.prepare("SELECT MAX(score) AS s FROM expedition_runs WHERE user_id=? AND week=? AND status IN ('won','lost')").get(u.id, week).s;
+  let weekRank = null;
+  if(mine != null){
+    const above = db.prepare("SELECT COUNT(*) AS c FROM (SELECT user_id, MAX(score) AS s FROM expedition_runs WHERE week=? AND status IN ('won','lost') GROUP BY user_id) WHERE s > ?").get(week, mine).c;
+    weekRank = above + 1;
+  }
+  const deckCount = db.prepare('SELECT COUNT(*) AS c FROM expedition_deck WHERE user_id=?').get(u.id).c;
+  res.json({ ok:true, week, maxGrade: prog.max_grade, bestScore: prog.best_score, weekRank,
+    startsLeftToday: Math.max(0, EXP_START_LIMIT - dailyCounterOf(u.id, today(), 'exp_start')),
+    active: activeView, deckCount });
+});
+
+app.get('/api/expedition/run', (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const active = expActiveRow(u.id);
+  if(!active || active.week !== EXP.weekKeyOf(today())) return res.json({ ok:true, run:null });
+  res.json({ ok:true, run: expRunView(expLoad(active.id)) });
+});
+
+app.post('/api/expedition/start', (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const week = EXP.weekKeyOf(today());
+  const day = today();
+  const active = expActiveRow(u.id);
+  if(active && active.week === week) return res.json({ ok:true, runId: active.id, resumed: true });
+  const prog = expProgress(u.id);
+  let grade = Math.floor(Number(req.body && req.body.grade) || 1);
+  if(grade < 1 || grade > 5 || grade > prog.max_grade) return res.status(400).json({error:'이 등급은 아직 열리지 않았어요'});
+  if(dailyCounterOf(u.id, day, 'exp_start') >= EXP_START_LIMIT)
+    return res.status(429).json({error:'오늘 원정은 두 번까지 떠날 수 있어요. 내일 또 와요!'});
+  const { pool, fog } = expPoolFor(u.id);          // 쓰기 있음 → 트랜잭션 밖에서 먼저
+  const seed = EXP.seedOf(week);
+  try{
+    const runId = withTx(() => {
+      if(active) db.prepare("UPDATE expedition_runs SET status='abandoned', ended_at=? WHERE id=?").run(kstNow(), active.id); // 지난 주 판은 접는다
+      for(const t of pool) for(const ty of ['정의','예시'])
+        db.prepare('INSERT OR IGNORE INTO expedition_deck(user_id,topic,type,source) VALUES(?,?,?,?)').run(u.id, t, ty, 'starter');
+      const map = EXP.genMap(seed, pool, fog);
+      map.deck = expDeckFor(u.id);
+      const st = EXP.newState(map, grade);
+      const info = db.prepare('INSERT INTO expedition_runs(user_id,week,grade,seed,map_json,status,hearts,score,node) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(u.id, week, grade, seed, JSON.stringify(map), 'active', st.hearts, 0, 'start');
+      bumpDailyCounter(u.id, day, 'exp_start');
+      return Number(info.lastInsertRowid);
+    });
+    res.json({ ok:true, runId, resumed: false });
+  }catch(e){
+    console.log('⚠️ expedition start:', e.message);
+    res.status(500).json({error:'원정을 시작하지 못했어요. 다시 해 볼래요?'});
+  }
+});
+
+app.post('/api/expedition/act', async (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const raw = req.body && req.body.action;
+  if(!raw || typeof raw !== 'object' || typeof raw.type !== 'string') return res.status(400).json({error:'행동을 알려 주세요'});
+  const active = expActiveRow(u.id);
+  if(!active || active.week !== EXP.weekKeyOf(today())) return res.status(404).json({error:'진행 중인 원정이 없어요'});
+  const a = expCleanAction(raw);
+  let ctx = {};
+  if(a.type === 'altar'){
+    // 설명 검증은 트랜잭션 밖에서 한다(LLM 이 오래 걸릴 수 있다). 같은 방법은 /api/chat/explain 과 같다.
+    const L0 = expLoad(active.id);
+    const room = L0.state.room;
+    if(!room || !(room.kind === 'altar' || (room.kind === 'boss' && room.sub === 'altar')))
+      return res.status(400).json({error:'지금은 설명할 곳이 아니에요'});
+    const text = String(req.body.text || '').trim();
+    if(text.length < 5 || text.length > 200 || !isSafeText(text, 200))
+      return res.status(400).json({error:'설명을 5자 이상 200자 이하로 해 줘요'});
+    const verdict = await LR.checkTeachBack(text, room.topic, teachCardFor(room.topic), { aliases: CARD_ALIASES, parseChatJSON, timeoutMs: TEACH_VERIFY_TIMEOUT_MS, callLLM: teachLLMFor(u.id) });
+    ctx = { verified: verdict.ok === true && verdict.source !== 'timeout' };
+  }
+  let out;
+  try{
+    out = withTx(() => {
+      const L = expLoad(active.id);
+      if(L.row.status !== 'active') throw new EXP.RuleError('이 원정은 이미 끝났어요');
+      const st = EXP.applyAction(L.state, L.map, a, ctx);
+      const room = L.state.room;
+      if(a.type === 'trial'){
+        const max = room && room.game && MINI_GAMES[room.game] ? MINI_GAMES[room.game].max : 0;
+        const sc = Number(a.score);
+        if(!Number.isInteger(sc) || sc < 0 || sc > max) throw new EXP.RuleError('기록이 이상해요! 다시 도전해 봐');
+      }
+      const s = st.state, r = st.result;
+      db.prepare('INSERT INTO run_events(run_id,seq,action,ctx) VALUES(?,?,?,?)').run(active.id, L.count, JSON.stringify(a), JSON.stringify(ctx));
+      const ended = s.status !== 'active';
+      db.prepare('UPDATE expedition_runs SET hearts=?, score=?, node=?, status=?, ended_at=? WHERE id=?')
+        .run(s.hearts, s.score, s.node, s.status, ended ? kstNow() : null, active.id);
+      if(r.deckAdd) db.prepare('INSERT OR IGNORE INTO expedition_deck(user_id,topic,type,source) VALUES(?,?,?,?)').run(u.id, r.deckAdd.topic, r.deckAdd.type, 'expedition');
+      if(r.lampLit) lightLamp(u.id, r.lampLit);
+      let growth = null;
+      if(ended){
+        const prog = expProgress(u.id);
+        const won = s.status === 'won';
+        db.prepare('UPDATE expedition_progress SET best_score=MAX(best_score,?), wins=wins+?, max_grade=? WHERE user_id=?')
+          .run(s.score, won ? 1 : 0, won ? Math.min(5, Math.max(prog.max_grade, L.row.grade + 1)) : prog.max_grade, u.id);
+        if(dailyCounterOf(u.id, today(), 'exp_xp') === 0){
+          bumpDailyCounter(u.id, today(), 'exp_xp');
+          growth = addExp(u.id, Math.min(60, Math.floor(s.score / 20)));
+        }
+      }
+      return { result: r, run: expRunView({ row: Object.assign({}, L.row, { week: L.row.week }), map: L.map, state: s }), ended, growth };
+    });
+  }catch(e){
+    if(e instanceof EXP.RuleError) return res.status(400).json({error: e.message});
+    console.log('⚠️ expedition act:', e.message);
+    return res.status(500).json({error:'원정 기록을 저장하지 못했어요'});
+  }
+  res.json({ ok:true, result: out.result, run: out.run, ended: out.ended, growth: out.growth });
+});
+app.post('/api/expedition/abandon', (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const active = expActiveRow(u.id);
+  if(active) db.prepare("UPDATE expedition_runs SET status='abandoned', ended_at=? WHERE id=?").run(kstNow(), active.id);
+  res.json({ ok:true });
+});
+
+app.get('/api/expedition/rank', (req,res)=>{
+  const u = authUser(req);
+  if(!u) return res.status(401).json({error:'로그인이 필요해요'});
+  const week = EXP.weekKeyOf(today());
+  const rows = db.prepare(`SELECT r.user_id AS uid, MAX(r.score) AS score, MAX(r.grade) AS grade, u.nickname AS nickname
+    FROM expedition_runs r JOIN users u ON u.id=r.user_id
+    WHERE r.week=? AND r.status IN ('won','lost')
+    GROUP BY r.user_id ORDER BY score DESC, uid ASC`).all(week);
+  let me = null;
+  const top = [];
+  rows.forEach((r, i) => {
+    const isMe = r.uid === u.id;
+    if(isMe) me = { rank: i + 1, score: r.score, grade: r.grade };
+    if(i < 20) top.push({ rank: i + 1, name: isMe ? '나' : RANK_MASK(r.nickname), score: r.score, grade: r.grade });
+  });
+  res.json({ ok:true, week, top, me });
+});
+
 app.get('/api/campaign/state', (req,res)=>{
   const u = authUser(req);
   if(!u) return res.status(401).json({ error:'로그인이 필요해요' });

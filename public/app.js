@@ -940,7 +940,7 @@ function goNav(name){
   if(name==='shop') loadShop();
   // ★ v1.46: 앱 시작 시 토큰이 갱신되므로, 초기화 시점에 진행도를 부르면 401 이 난다.
   //   «게임 화면에 들어올 때» 지연 로딩해야 현재 토큰으로 조회된다.
-  if(name==='games'){ loadCampaign(); sortLoadProgress(); if(window.refreshGameBadges) refreshGameBadges(); }
+  if(name==='games'){ if(window.Expedition) Expedition.refreshHero(); sortLoadProgress(); if(window.refreshGameBadges) refreshGameBadges(); }
   if(name==='board'){ loadBoard(); loadChatAnalysis(); }
   if(name==='workshop') loadWorkshop();
   if(name==='mail') loadMailbox();
@@ -4758,28 +4758,20 @@ $('#share-modal').addEventListener('click', e=>{ if(e.target.id==='share-modal')
 // ---------- 오늘의 랭킹 ----------
 // '1등'이라는 목표와 '자랑하고 싶다'는 동기를 만든다(실제 플랫폼도 타자게임 1등 보상이 있다).
 async function openRank(){
+  // ★ 2026-11-30: 게임마다 따로 보던 순위를 «이번 주 원정 랭킹» 하나로 바꿨다(같은 지도로 겨룬다).
   $('#rank-modal').classList.remove('hidden');
-  $('#rank-body').innerHTML = '<div class="none">불러오는 중…</div>';
+  const body = $('#rank-body');
+  body.innerHTML = '<div class="none">불러오는 중…</div>';
   try{
-    const [r, w] = await Promise.all([api('/api/rank/daily'), api('/api/rank/weekly').catch(()=>null)]);
-    const block = (title, emoji, data, fmt)=>{
-      const rows = (data.rows || []).map(x=>
-        `<div class="rk-row${x.me?' me':''}"><b>${x.rank}</b><span class="rk-name">${esc(x.name)}</span><span class="rk-score">${esc(fmt(x.score))}</span></div>`
-      ).join('') || '<div class="none">아직 기록이 없어요. 첫 1등이 되어보세요!</div>';
-      const mine = (data.myScore != null)
-        ? `<div class="rk-mine">내 기록 ${esc(fmt(data.myScore))}${data.myRank?` · ${data.myRank}위`:''}</div>`
-        : `<div class="rk-mine">오늘은 아직 안 했어요 — 도전해 볼까요?</div>`;
-      return `<div class="rk-block"><h4>${emoji} ${title}</h4>${rows}${mine}</div>`;
-    };
-    const week = (rows, title, emoji)=>{
-      const list = (rows || []).map(x=>
-        `<div class="rk-row"><b>${x.rank}</b><span class="rk-name">${esc(x.name)}</span><span class="rk-score">${x.score}점</span></div>`
-      ).join('') || '<div class="none">아직 기록이 없어요</div>';
-      return `<div class="rk-block"><h4>${emoji} ${title} · 주간</h4>${list}</div>`;
-    };
-    $('#rank-body').innerHTML =
-      `<div class="rk-note">${esc(r.note || '')}</div>`;
-  }catch(e){ $('#rank-body').innerHTML = '<div class="none">랭킹을 불러오지 못했어요</div>'; }
+    const r = await api('/api/expedition/rank', undefined, 15000);
+    const rows = (r.top || []).map(x =>
+      `<div class="rk-row${x.name === '나' ? ' me' : ''}"><b>${x.rank}</b><span class="rk-name">${esc(x.name)}</span><span class="rk-score">${esc(String(x.score))}점 · 등급 ${esc(String(x.grade))}</span></div>`
+    ).join('') || '<div class="none">이번 주 끝낸 원정이 아직 없어요. 첫 기록을 남겨 볼까요?</div>';
+    const mine = r.me
+      ? `<div class="rk-mine">내 기록 ${esc(String(r.me.score))}점 · ${r.me.rank}위</div>`
+      : '<div class="rk-mine">이번 주 아직 끝낸 원정이 없어요</div>';
+    body.innerHTML = `<div class="rk-note">이번 주 원정 랭킹 · 모두 같은 지도로 겨뤄요</div><div class="rk-block"><h4>🗺 루미 원정대 · 주간</h4>${rows}${mine}</div>`;
+  }catch(e){ body.innerHTML = '<div class="none">랭킹을 불러오지 못했어요</div>'; }
 }
 $('#btn-rank').addEventListener('click', openRank);
 $('#rank-close').addEventListener('click', ()=> $('#rank-modal').classList.add('hidden'));
@@ -8566,6 +8558,7 @@ async function runNextAction(act){
   try{
     // ★ 2026-11-21 (v1.74) A3: 탑 카드의 실행 경로
     if(act.kind === 'tower' || act.target === 'tower'){ openTower(); return; }
+    if(act.kind === 'expedition' || act.target === 'expedition'){ if(window.Expedition) Expedition.open(); return; }
     if(act.target === 'chat'){ await chatOpen(); chatModeSet('chat'); return; }
     if(act.target === 'learn'){
       await chatOpen();

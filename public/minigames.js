@@ -11,6 +11,9 @@
   // ───────── 공통: 타이머 · 세대 번호 · 작은 도우미 ─────────
   const KINDS = ['roomi', 'balance', 'estimate', 'reverse'];
   const live = {}, gen = {};
+  // 원정대 시련에서 여는 판의 옵션: hard(어려움), onDone(끝난 점수를 원정에 돌려준다)
+  let curOpts = {};
+  const isHard = () => !!(curOpts && curOpts.hard);
   KINDS.forEach(k => { live[k] = new Set(); gen[k] = 0; });
   function later(kind, ms, fn){
     const g = gen[kind];
@@ -36,6 +39,13 @@
 
   // 결과 화면 공통: 점수 올라가기 · 별 · 도감 카드 뒤집기 · 루미 표정 · XP
   async function submit(kind, score, box, opt){
+    if(curOpts && typeof curOpts.onDone === 'function'){
+      const done = curOpts.onDone;
+      curOpts = {};
+      halt(kind);
+      done(score);
+      return;
+    }
     box.innerHTML = '<p class="ng-note">결과를 루미에게 전하는 중…</p>';
     let r = null, err = '';
     try{
@@ -119,7 +129,7 @@
                guess:null, total:0, roundPts:0, over:false, cleared:false, failed:false, msg:'', pose:'idle' };
 
   function rmStart(box){
-    rm.box = box; rm.r = 0; rm.total = 0; rm.budget = RM_BUDGET;
+    rm.box = box; rm.r = 0; rm.total = 0; rm.budget = isHard() ? 7 : RM_BUDGET;
     rmLoadRound();
   }
   function rmLoadRound(){
@@ -270,7 +280,7 @@
       tray:[{v:4,l:'1/6',n:3},{v:6,l:'1/4',n:1},{v:3,l:'1/8',n:2}] }
   ];
   const bl = { box:null, lv:0, total:0, placed:[], left:[], cleared:false, stars:[] };
-  function blStart(box){ bl.box = box; bl.lv = 0; bl.total = 0; bl.stars = []; blLevel(); }
+  function blStart(box){ bl.box = box; bl.lv = isHard() ? 1 : 0; bl.total = 0; bl.stars = []; blLevel(); }
   function blL(){ return BL[bl.lv]; }
   function blFixed(){ return (blL().fixedRight || []).reduce((s, b) => s + b.v, 0); }
   function blSum(){ return blFixed() + bl.placed.reduce((s, b) => s + b.v, 0); }
@@ -461,7 +471,7 @@
       bandEl.classList.toggle('show', !!est.width);
     };
     slider.addEventListener('input', paint);
-    Object.keys(EST_W).forEach(k => {
+    Object.keys(EST_W).filter(k => !(isHard() && k === 'wide')).forEach(k => {
       const b = h('button', 'est-w', EST_W[k].label);
       b.type = 'button';
       b.addEventListener('click', () => {
@@ -545,6 +555,7 @@
 
   // ───────── 4. 거꾸로 질문소: 타일 5개로 답을 만든다 (75초, 두 수 → 세 수, 연산 미션 · 힌트) ─────────
   const RV_TIME = 75;
+  const rvTime = () => (isHard() ? 55 : RV_TIME);
   const RV_TIERS = [[6, 8, 10, 12], [15, 18, 20, 24]];
   const RV_OPS = ['+', '-', '*', '/'];
   const rv = { box:null, target:0, tiles:[], tok:[], made:new Map(), score:0, left:RV_TIME, accepted:0,
@@ -610,7 +621,7 @@
     rv.msg = `이 답 ${rv.target} 을(를) 만들어 봐. 미션: ${OPNAME[rv.mission]} 를 써 보기 (+8)`;
   }
   function rvStart(box){
-    rv.box = box; rv.score = 0; rv.left = RV_TIME; rv.accepted = 0; rv.made = new Map(); rv.ops = new Set();
+    rv.box = box; rv.score = 0; rv.left = rvTime(); rv.accepted = 0; rv.made = new Map(); rv.ops = new Set();
     rv.mission = null; rv.missionDone = false;
     rvNewTarget();
     rvRender();
@@ -619,7 +630,7 @@
   function rvTick(){
     rv.left--;
     const fg = rv.box && rv.box.querySelector('.rv-ring-fg');
-    if(fg) fg.style.strokeDashoffset = String(RING_C * (1 - rv.left / RV_TIME));
+    if(fg) fg.style.strokeDashoffset = String(RING_C * (1 - rv.left / rvTime()));
     const t = rv.box && rv.box.querySelector('#rv-time');
     if(t) t.textContent = String(Math.max(0, rv.left));
     const ring = rv.box && rv.box.querySelector('.rv-ring');
@@ -647,7 +658,7 @@
         <svg class="rv-ring" viewBox="0 0 100 100" aria-hidden="true">
           <circle class="rv-ring-bg" cx="50" cy="50" r="44"/>
           <circle class="rv-ring-fg" cx="50" cy="50" r="44"
-            style="stroke-dasharray:${RING_C.toFixed(1)};stroke-dashoffset:${(RING_C * (1 - rv.left / RV_TIME)).toFixed(1)}"/>
+            style="stroke-dasharray:${RING_C.toFixed(1)};stroke-dashoffset:${(RING_C * (1 - rv.left / rvTime())).toFixed(1)}"/>
         </svg>
         <b id="rv-time">${rv.left}</b>
       </div>
@@ -787,7 +798,7 @@
     estimate: { modal:'game-estimate', stage:'ng-estimate-stage', start: estStart },
     reverse:  { modal:'game-reverse',  stage:'ng-reverse-stage',  start: rvStart }
   };
-  function openMini(kind){
+  function openMini(kind, opts){
     const g = GAMES[kind]; if(!g) return;
     const modal = document.getElementById(g.modal);
     const box = document.getElementById(g.stage);
@@ -795,6 +806,7 @@
     halt(kind);
     modal.classList.remove('hidden');
     if((typeof SFX !== 'undefined' ? SFX : null)) SFX.start();
+    curOpts = opts || {};
     g.start(box);
     firstHint(kind, modal, box);
   }
@@ -818,6 +830,7 @@
   // app.js 의 closeGame 이 창을 닫을 때 부른다: 그 게임의 타이머와 낡은 콜백을 모두 끊는다
   function stopMini(id){
     Object.keys(GAMES).forEach(k => { if(GAMES[k].modal === id) halt(k); });
+    curOpts = {};
   }
 
   [['btn-roomi','roomi'],['btn-balance','balance'],['btn-estimate','estimate'],['btn-reverse','reverse']].forEach(([id, kind]) => {

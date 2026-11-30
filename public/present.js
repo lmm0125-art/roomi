@@ -262,8 +262,8 @@
   }
 
   // ───────── 6. 게임 카드의 기록 표시: 「오늘 기록 저장됨 · 연습 가능」 ─────────
-  const GAME_KINDS = ['roomi', 'balance', 'estimate', 'reverse', 'repair'];
-  const CARD_KIND = { 'btn-roomi':'roomi', 'btn-balance':'balance', 'btn-estimate':'estimate', 'btn-reverse':'reverse', 'btn-repair':'repair' };
+  const GAME_KINDS = ['roomi', 'balance', 'estimate', 'reverse'];
+  const CARD_KIND = { 'btn-roomi':'roomi', 'btn-balance':'balance', 'btn-estimate':'estimate', 'btn-reverse':'reverse' };
   async function refreshGameBadges(){
     let kinds = [];
     try{

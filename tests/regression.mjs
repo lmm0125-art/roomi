@@ -654,12 +654,135 @@ async function lighthouse() {
 }
 
 // ---------- 실행 ----------
+// ---------- 루미 원정대 (2026-11-30) ----------
+async function expedition() {
+  const { DatabaseSync } = await import('node:sqlite');
+  const EXD = await import('../lib/expedition-data.js');
+  const GAME_MAX = { roomi: 90, balance: 150, estimate: 240, reverse: 400 };
+  const isTrueClaim = (topic, text) => EXD.TOPICS[topic].truth.includes(text);
+  const expStart = (u, grade = 1) => api('/api/expedition/start', { method: 'POST', token: u.token, body: { grade } });
+  const expRun = async (u) => (await api('/api/expedition/run', { token: u.token })).data.run;
+  const expAct = (u, action, extra = {}) => api('/api/expedition/act', { method: 'POST', token: u.token, body: { action, ...extra } });
+  // 정답을 아는 것처럼 판을 끝까지 진행한다(테스트 전용). 끝나면 판 상태 문자열을 돌려준다.
+  async function playOut(u, maxSteps = 400) {
+    for (let i = 0; i < maxSteps; i++) {
+      const run = await expRun(u);
+      if (!run) return 'ended';
+      const room = run.room;
+      let r = null;
+      if (room && room.done) r = await expAct(u, { type: 'leave' });
+      else if (room && (room.kind === 'monster' || (room.kind === 'boss' && room.sub === 'battle'))) {
+        if (isTrueClaim(room.topic, room.claim)) r = await expAct(u, { type: 'admit' });
+        else {
+          const card = room.hand.find((c) => c.topic === room.topic);
+          r = card ? await expAct(u, { type: 'play', cardId: card.id }) : await expAct(u, { type: 'admit' });
+        }
+      }
+      else if (room && (room.kind === 'trial' || (room.kind === 'boss' && room.sub === 'trial'))) r = await expAct(u, { type: 'trial', score: GAME_MAX[room.game] });
+      else if (room && (room.kind === 'altar' || (room.kind === 'boss' && room.sub === 'altar'))) r = await expAct(u, { type: 'altar' }, { text: '분수는 분자와 분모로 이루어진 수예요' });
+      else if (room && room.kind === 'camp') r = await expAct(u, { type: 'camp', choice: 'rest' });
+      else {
+        const next = run.nodes.find((n) => n.state === 'available');
+        if (!next) return 'stuck';
+        r = await expAct(u, { type: 'move', to: next.id });
+      }
+      if (r.data && r.data.ended) return r.data.run.status;
+      if (r.status !== 200) return 'error:' + r.status + ' ' + JSON.stringify(r.data);
+    }
+    return 'exhausted';
+  }
+
+  await test('원정: 시작하면 판이 생기고, 다시 시작하면 같은 판이 돌아온다', async () => {
+    const u = await newUser('exp1');
+    const a = await expStart(u);
+    assert(a.status === 200 && typeof a.data.runId === 'number', `시작 실패 ${a.status} ${JSON.stringify(a.data)}`);
+    const b = await expStart(u);
+    assert(b.data.runId === a.data.runId && b.data.resumed === true, '같은 판이 돌아와야 한다');
+    const run = await expRun(u);
+    assert(run && run.status === 'active' && run.hearts === 5 && run.nodes.some((n) => n.id === 'boss'), '판 모양이 이상하다');
+  });
+
+  await test('원정: 보기에는 참·거짓 정보(isTrue · truth · counter 키)가 없다', async () => {
+    const u = await newUser('exp2');
+    await expStart(u);
+    const json = JSON.stringify(await expRun(u));
+    assert(!json.includes('isTrue') && !json.includes('"truth"') && !json.includes('"counter"'), '정답 정보가 보기에 있다');
+  });
+
+  await test('원정: 연결되지 않은 길은 거절되고, 방 안에서는 길을 갈 수 없다', async () => {
+    const u = await newUser('exp3');
+    await expStart(u);
+    const bad = await expAct(u, { type: 'move', to: 'boss' });
+    assert(bad.status === 400, `연결되지 않은 길이 통과: ${bad.status}`);
+    const run = await expRun(u);
+    const first = run.nodes.find((n) => n.state === 'available');
+    const moved = await expAct(u, { type: 'move', to: first.id });
+    assert(moved.status === 200, `첫 길 이동 실패 ${moved.status}`);
+    const again = await expAct(u, { type: 'move', to: 'boss' });
+    assert(again.status === 400, '방 안에서 길 이동이 통과했다');
+  });
+
+  await test('원정: 주장에 올바르게 답하며 판을 끝까지 가면, 셀 잔액은 변하지 않는다', async () => {
+    const u = await newUser('exp4');
+    const before = (await api('/api/user', { token: u.token })).data.user.cell_balance;
+    await expStart(u);
+    const outcome = await playOut(u);
+    assert(outcome === 'won' || outcome === 'lost', `판이 끝나지 않았다: ${outcome}`);
+    const after = (await api('/api/user', { token: u.token })).data.user.cell_balance;
+    assert(after === before, `원정은 셀을 주면 안 된다: ${before} → ${after}`);
+  });
+
+  await test('원정: 포기하면 판이 사라지고, 하루에 세 번째 시작은 거절된다', async () => {
+    const u = await newUser('exp5');
+    await expStart(u);
+    const ab = await api('/api/expedition/abandon', { method: 'POST', token: u.token });
+    assert(ab.status === 200, '포기 실패');
+    assert((await expRun(u)) === null, '포기한 판이 남아 있다');
+    const second = await expStart(u);
+    assert(second.status === 200 && second.data.resumed === false, '두 번째 시작이 되어야 한다');
+    await api('/api/expedition/abandon', { method: 'POST', token: u.token });
+    const third = await expStart(u);
+    assert(third.status === 429, `세 번째 시작은 거절돼야 한다: ${third.status}`);
+  });
+
+  await test('원정: 아직 열리지 않은 등급(2)은 시작할 수 없다', async () => {
+    const u = await newUser('exp6');
+    const r = await expStart(u, 2);
+    assert(r.status === 400, `등급 2 가 열렸다: ${r.status}`);
+  });
+
+  await test('원정: 계정을 지우면 판과 턴 기록(run_events)도 함께 지워진다', async () => {
+    const u = await newUser('exp7');
+    const started = await expStart(u);
+    const runId = started.data.runId;
+    const run = await expRun(u);
+    await expAct(u, { type: 'move', to: run.nodes.find((n) => n.state === 'available').id });
+    const db = new DatabaseSync(DB_FILE);
+    const evs = () => db.prepare('SELECT COUNT(*) AS c FROM run_events WHERE run_id=?').get(runId).c;
+    const runs = () => db.prepare('SELECT COUNT(*) AS c FROM expedition_runs WHERE id=?').get(runId).c;
+    assert(runs() === 1 && evs() >= 1, '판이 저장되지 않았다');
+    const del = await api('/api/user/delete', { method: 'POST', token: u.token });
+    assert(del.status === 200, '계정 삭제 실패');
+    assert(runs() === 0 && evs() === 0, '삭제 뒤에도 판이나 턴 기록이 남았다');
+    db.close();
+  });
+
+  await test('원정: 주간 순위표는 다른 사람의 이름을 가린다', async () => {
+    const u = await newUser('exp8');
+    const r = await api('/api/expedition/rank', { token: u.token });
+    assert(r.status === 200 && Array.isArray(r.data.top), '순위표가 없다');
+    for (const row of r.data.top) {
+      assert(row.name === '나' || row.name.includes('○') || row.name.length === 1, `이름이 가려지지 않았다: ${row.name}`);
+    }
+  });
+}
+
 (async () => {
   let code = 0;
   try {
     await waitReady();
     console.log(`RooMi 회귀 테스트 · 서버 ${BASE} · DB ${DB_FILE}`);
-    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual();
+    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition();
   } catch (e) {
     console.log('\n[실행 오류] ' + e.message);
     code = 1;

@@ -7,7 +7,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="style.css?v=20261128l">
+<link rel="stylesheet" href="style.css?v=20261130a">
 </head>
 <body>
 
@@ -42,7 +42,7 @@
     <div class="brand">
       <div class="brand-mark"><svg viewBox="0 0 48 48"><use href="#roomi-logo"/></svg></div>
       <!-- ★ 2026-11-21 (v1.74): 버전 표기 갱신 — 논리/편의 빅 배치(설정 화면 · 탭바 · 삼막 인도) -->
-      <div class="brand-text"><b>Roo<span>Mi</span><em class="ver">v1.87</em></b><span>루미 · AI 학습 파트너</span></div>
+      <div class="brand-text"><b>Roo<span>Mi</span><em class="ver">v1.88</em></b><span>루미 · AI 학습 파트너</span></div>
     </div>
 
     <nav class="side-nav">
@@ -336,44 +336,22 @@
         <div class="screen-head">
           <div>
             <span class="eyebrow">DOROLAND · MAINTENANCE</span>
-            <h2>멈춘 마을을 다시 켜기</h2>
-            <p>어제 고친 기계는 오늘도 돌고, 안 고친 건 조금 더 낡아가요. 오늘은 어디를 고쳐 볼까요?</p>
+            <h2>루미 원정대</h2>
+            <p>이번 주 지도는 모두 같아요. 등불로 길을 밝히며 루미의 기억을 되찾아요.</p>
           </div>
         </div>
 
-        <div class="camp-top">
-          <div class="camp-grade panel">
-            <span class="eyebrow">정비사 등급</span>
-            <b id="camp-badge">새내기 정비사</b>
-            <div class="camp-grade-bar"><i id="camp-grade-fill"></i></div>
-            <span class="camp-grade-note" id="camp-grade-note"></span>
-          </div>
-          <div class="camp-tomorrow">
-            <span class="eyebrow">TOMORROW · 내일 예고</span>
-            <p id="camp-tomorrow-note">불러오는 중…</p>
-            <span class="camp-today" id="camp-today-count"></span>
-          </div>
-        </div>
-
-        <div class="camp-act">
-          <div class="camp-act-head">
-            <b id="camp-act-title">사건 파일</b>
-            <span id="camp-chapter"></span>
-          </div>
-          <p id="camp-act-body"></p>
-        </div>
-
-        <div class="camp-facilities" id="camp-facilities"></div>
-
-        <div class="camp-bottom">
-          <div class="panel camp-journal">
-            <div class="panel-head"><h3>정비 기록</h3><span class="mini-chip" id="camp-journal-count">0건</span></div>
-            <div id="camp-journal-list"></div>
-          </div>
-          <div class="panel camp-codex">
-            <div class="panel-head"><h3>별빛 저장고</h3><span class="mini-chip" id="camp-shards">0 / 8</span></div>
-            <p class="camp-codex-note">고친 기계 하나마다 등이 하나 켜져요. 대세계의 저장고에도 그대로 남아요.</p>
-            <div class="camp-lamps" id="camp-lamps"></div>
+        <!-- ★ 2026-11-30 루미 원정대 큰 카드 (마을 정비 블록을 대신한다) -->
+        <div class="panel exp-hero" id="exp-hero">
+          <div class="exp-hero-art" aria-hidden="true"></div>
+          <div class="exp-hero-body">
+            <span class="eyebrow">WEEKLY · 이번 주 원정</span>
+            <b class="exp-hero-title">루미 원정대: 잊혀진 지도</b>
+            <span class="exp-hero-meta" id="exp-hero-meta">불러오는 중…</span>
+            <div class="exp-hero-actions">
+              <button class="btn primary" id="btn-expedition" type="button">원정 시작</button>
+              <button class="btn ghost" id="btn-island" type="button">🏝 3D 섬으로</button>
+            </div>
           </div>
         </div>
 
@@ -385,121 +363,26 @@
           <div class="gl-head">
             <span class="eyebrow">GAME LOUNGE · 오늘의 놀이</span>
             <h3>게임 라운지</h3>
-            <p>큰 게임 하나와 짧은 연습 다섯 개. 접힌 곳 없이 전부 바로 열 수 있어요.</p>
+            <p>짧은 연습 네 개와 쉬어가기 한 판. 접힌 곳 없이 바로 열 수 있어요.</p>
           </div>
 
-          <!-- 주 게임 : 큰 커버 카드 -->
-          <div class="panel sort-entry">
-            <button class="gl-feature" id="btn-sort" type="button">
-              <span class="gl-feature-cover" aria-hidden="true">
-                <span class="gl-cover-glow"></span>
-                <svg class="gl-cover-art" viewBox="0 0 320 168" preserveAspectRatio="xMidYMid meet">
-                  <defs>
-                    <linearGradient id="glGlass" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0" stop-color="#8fc4ff" stop-opacity=".38"/>
-                      <stop offset=".48" stop-color="#182a58" stop-opacity=".16"/>
-                      <stop offset="1" stop-color="#8fc4ff" stop-opacity=".30"/>
-                    </linearGradient>
-                    <linearGradient id="glGold" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0" stop-color="#ffe8a3"/><stop offset="1" stop-color="#f5b942"/>
-                    </linearGradient>
-                  </defs>
-                  <g opacity=".65" fill="#fff">
-                    <circle cx="34" cy="26" r="1.7"/><circle cx="86" cy="14" r="1.2"/>
-                    <circle cx="268" cy="30" r="1.6"/><circle cx="298" cy="76" r="1.1"/>
-                    <circle cx="18" cy="112" r="1.2"/><circle cx="150" cy="12" r="1.1"/>
-                  </g>
-                  <!-- 세 병 + 보관 병 -->
-                  <g transform="translate(34,26)">
-                    <rect x="10" y="0" width="20" height="12" rx="4" fill="none" stroke="#8fbfff" stroke-width="3"/>
-                    <rect x="2" y="10" width="36" height="112" rx="12" fill="url(#glGlass)" stroke="#8fbfff" stroke-width="3"/>
-                    <clipPath id="glClip1"><rect x="4" y="12" width="32" height="108" rx="10"/></clipPath>
-                    <g clip-path="url(#glClip1)">
-                      <rect x="4" y="94" width="32" height="28" fill="#7ed957"/>
-                      <rect x="4" y="66" width="32" height="28" fill="#ffd43b"/>
-                      <rect x="4" y="38" width="32" height="28" fill="#3b82f6"/>
-                      <rect x="4" y="10" width="32" height="28" fill="#fb5b78"/>
-                    </g>
-                    <path d="M9 20 Q9 92 9 108" stroke="#fff" stroke-opacity=".6" stroke-width="3" fill="none" stroke-linecap="round"/>
-                  </g>
-                  <g transform="translate(96,26)">
-                    <rect x="10" y="0" width="20" height="12" rx="4" fill="none" stroke="#8fbfff" stroke-width="3"/>
-                    <rect x="2" y="10" width="36" height="112" rx="12" fill="url(#glGlass)" stroke="#8fbfff" stroke-width="3"/>
-                    <clipPath id="glClip2"><rect x="4" y="12" width="32" height="108" rx="10"/></clipPath>
-                    <g clip-path="url(#glClip2)">
-                      <rect x="4" y="94" width="32" height="28" fill="#9b6cf0"/>
-                      <rect x="4" y="66" width="32" height="28" fill="#ff8c32"/>
-                      <rect x="4" y="38" width="32" height="28" fill="#7ed957"/>
-                    </g>
-                    <path d="M9 20 Q9 92 9 108" stroke="#fff" stroke-opacity=".6" stroke-width="3" fill="none" stroke-linecap="round"/>
-                  </g>
-                  <g transform="translate(158,26)">
-                    <rect x="10" y="0" width="20" height="12" rx="4" fill="none" stroke="#8fbfff" stroke-width="3"/>
-                    <rect x="2" y="10" width="36" height="112" rx="12" fill="url(#glGlass)" stroke="#8fbfff" stroke-width="3"/>
-                    <clipPath id="glClip3"><rect x="4" y="12" width="32" height="108" rx="10"/></clipPath>
-                    <g clip-path="url(#glClip3)">
-                      <rect x="4" y="94" width="32" height="28" fill="#ff7ac6"/>
-                      <rect x="4" y="66" width="32" height="28" fill="#3b82f6"/>
-                      <rect x="4" y="38" width="32" height="28" fill="#ffd43b"/>
-                      <rect x="4" y="10" width="32" height="28" fill="#9b6cf0"/>
-                    </g>
-                    <path d="M9 20 Q9 92 9 108" stroke="#fff" stroke-opacity=".6" stroke-width="3" fill="none" stroke-linecap="round"/>
-                  </g>
-                  <!-- 보관 병(신규 메커니즘 예고) -->
-                  <g transform="translate(224,44)">
-                    <rect x="12" y="0" width="22" height="12" rx="4" fill="none" stroke="url(#glGold)" stroke-width="3"/>
-                    <rect x="3" y="10" width="40" height="94" rx="12" fill="#2c2354" fill-opacity=".55" stroke="url(#glGold)" stroke-width="3"/>
-                    <circle cx="23" cy="56" r="11" fill="none" stroke="#ffe8a3" stroke-width="2.5"/>
-                    <path d="M23 50v12M17 56h12" stroke="#ffe8a3" stroke-width="2.5" stroke-linecap="round"/>
-                  </g>
-                  <path d="M24 146h244" stroke="#8fbfff" stroke-opacity=".28" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-                <span class="gl-cover-tag">LEVEL PUZZLE</span>
-              </span>
-              <span class="gl-feature-body">
-                <span class="gl-badge">MAIN · 오늘의 주 게임</span>
-                <b class="gl-title">빛의 병 정리</b>
-                <span class="gl-desc">섞인 빛을 같은 색끼리 모아요. <b>주문서</b>를 고르고, <b>빛 조각</b>으로 도구를 만들고, <b>보관 병</b>에 한 층 잠시 넣어 두세요. 금이 간 병은 꾹 눌러 고쳐요.</span>
-                <span class="gl-stats">
-                  <span>모은 별 <b id="sort-entry-stars">0</b></span>
-                  <span>완료 주문서 <b id="sort-entry-missions">0</b></span>
-                  <span>최고 레벨 <b id="sort-entry-best">1</b></span>
-                  <span class="gl-level-chip" id="sort-entry-level">레벨 1</span>
-                </span>
-                <span class="gl-cta">오늘의 병 풀기 <i>→</i></span>
-              </span>
-            </button>
-          </div>
-
+          <!-- ★ 2026-11-30 빛의 병 정리: 큰 커버 카드에서 «쉬어가기» 작은 카드로 내렸다 -->
           <div class="gl-section-head">
-            <b>정비사 훈련</b><span>연습용 · 하루 1번씩 보상</span>
+            <b>쉬어가기</b><span>가볍게 한 판</span>
           </div>
           <div class="gl-grid game-menu">
-            <button class="gl-card mg-card" id="btn-repair" type="button">
-              <span class="gl-cover gl-cover-repair" aria-hidden="true">
-                <svg viewBox="0 0 240 96" preserveAspectRatio="xMidYMid slice">
-                  <g stroke="#7adcc0" stroke-width="2" fill="none" opacity=".85">
-                    <path d="M22 48h38M84 30h34M84 66h34M142 30v36M142 48h42M184 30v36"/>
-                  </g>
-                  <g fill="#122c47" stroke="#7adcc0" stroke-width="2.5">
-                    <circle cx="22" cy="48" r="10"/><circle cx="76" cy="30" r="10"/>
-                    <circle cx="76" cy="66" r="10"/><circle cx="142" cy="30" r="10"/>
-                    <circle cx="142" cy="66" r="10"/><circle cx="194" cy="30" r="10"/>
-                    <circle cx="194" cy="66" r="10"/>
-                  </g>
-                  <circle cx="76" cy="30" r="4" fill="#ffd166"/><circle cx="142" cy="30" r="4" fill="#ff7b7b"/>
-                  <circle cx="194" cy="66" r="4" fill="#7adcc0"/>
-                  <circle cx="22" cy="48" r="3" fill="#fff"/>
-                </svg>
-                <span class="gl-cover-label">DIAGNOSIS</span>
-              </span>
+            <button class="gl-card" id="btn-sort" type="button">
               <span class="gl-card-body">
-                <span class="mg-tag">3대 연속</span>
-                <b>고장 탐정 · 사슬 연습</b>
-                <span class="mg-desc">90초 동안 3대를 이어 고치는 연습이에요. 본부 임무와 같은 규칙이에요.</span>
-                <span class="mg-reward">+10~120셀</span>
+                <b class="gl-title">빛의 병 정리</b>
+                <span class="gl-desc">섞인 빛을 같은 색끼리 모아요 · <b id="sort-entry-level">레벨 1</b> · 모은 별 <b id="sort-entry-stars">0</b></span>
               </span>
             </button>
+          </div>
+          <div class="gl-section-head">
+            <b>연습실</b><span>짧게 연습해요 · 하루 1번씩 보상</span>
+          </div>
+          <div class="gl-grid game-menu">
+            
           </div>
 
           <div class="gl-section-head">
@@ -944,6 +827,21 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <!-- ══════════ 루미 원정대 3D 섬 (2026-11-30) — 같은 원정을 걸어 다니며 진행 ══════════ -->
+  <div id="island-screen" class="world-screen hidden">
+    <canvas id="island-canvas"></canvas>
+    <div class="isl-hud">
+      <span id="isl-hearts" class="world-chip"></span>
+      <span id="isl-score" class="world-chip"></span>
+      <span id="isl-shards" class="world-chip">🧩 0 / 6</span>
+      <button id="isl-map" class="world-chip" type="button">🗺 2D 지도</button>
+    </div>
+    <button id="isl-close" class="world-close" type="button" aria-label="나가기">✕</button>
+    <div id="isl-hint" class="world-hint-line">땅을 누르면 걸어가요 · WASD 로도 걸어요 · E 로 들어가요</div>
+    <button id="isl-prompt" class="world-prompt hidden" type="button"></button>
+    <div id="isl-loading" class="world-loading hidden"><div class="world-spinner"></div><span>섬을 만드는 중…</span></div>
+  </div>
+
   <div id="world-screen" class="world-screen hidden">
     <canvas id="world3d"></canvas>
     <div class="world-hudbar">
@@ -1084,6 +982,21 @@
        루미가 배운 말(original) 과 안개가 왜곡한 말(fogged) 을 골라내면 등불이 그 층을 지킨다.
        game-puzzle 의 구조(모달·닫기·보기·피드백) 와 스타일 토큰을 그대로 재사용한다.
        이 모달은 방어 놀이일 뿐 잠금 화면이 아니므로 배경 클릭·Escape 로도 닫힌다. -->
+  <!-- ══════════ 루미 원정대 (2026-11-30) — 2D 지도 · 방 ══════════ -->
+  <div id="expedition-modal" class="modal hidden">
+    <div class="modal-card exp-modal">
+      <button id="exp-close" class="exp-close" type="button" aria-label="닫기">✕</button>
+      <div class="exp-head">
+        <b id="exp-title">루미 원정대</b>
+        <span id="exp-hearts" class="exp-chip"></span>
+        <span id="exp-score" class="exp-chip"></span>
+        <button id="exp-to-island" class="btn ghost small" type="button">🏝 3D 섬으로</button>
+      </div>
+      <svg id="exp-map" class="exp-map" viewBox="0 0 600 260" role="img" aria-label="원정 지도"></svg>
+      <div id="exp-room" class="exp-room"></div>
+    </div>
+  </div>
+
   <div id="game-tower" class="modal hidden">
     <div class="modal-card game-card tower-card">
       <button class="preview-close" data-close="game-tower" title="닫기" aria-label="닫기">✕</button>
@@ -1457,11 +1370,13 @@
     </div>
   </div>
 </div>
-<script src="app.js?v=20261128l"></script>
-<script src="minigames.js?v=20261128l"></script>
-<script src="present.js?v=20261128l"></script>
+<script src="app.js?v=20261130a"></script>
+<script src="minigames.js?v=20261130a"></script>
+<script src="expedition.js?v=20261130a"></script>
+<script src="present.js?v=20261130a"></script>
 <!-- ★ 2026-11-21 (v1.74) C8: world.js 캐시도 함께 bump(index.html 담당) — world.js 본체는 월드 담당이 고친다 -->
-<script src="world.js?v=20261128l"></script>
+<script src="world.js?v=20261130a"></script>
+<script src="island.js?v=20261130a"></script>
 </body>
 </html>
 
