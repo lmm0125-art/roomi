@@ -200,6 +200,8 @@
         <button type="button" class="btn ghost pp-refresh">새로고침</button>`;
       body.querySelector('.pp-refresh').addEventListener('click', refreshPanel);
     }catch(e){
+      // v1.89 D1: needParent 는 정상 신호 — 오류 문구 대신 보호자 확인 창을 바로 연다
+      if (e.data && e.data.needParent) { gateThen(refreshPanel); return; }
       body.innerHTML = `<p class="pp-note">요약을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.</p>`;
     }
     p.classList.remove('hidden');

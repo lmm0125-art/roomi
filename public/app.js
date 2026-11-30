@@ -237,6 +237,25 @@ const UI_ICONS = {
     <path d="M15.4 15.3 c2.9 0.4 5.3 2.3 5.6 4.5" fill="none" stroke="#e8590c" stroke-width="2" stroke-linecap="round"/>
     <circle cx="8.6" cy="8.6" r="3.4" fill="url(#${g})" stroke="#e8590c" stroke-width="2.2"/>
     <path d="M2.9 19.8 c0-3.3 2.6-5.3 5.7-5.3 s5.7 2 5.7 5.3 Z" fill="url(#${g})" stroke="#e8590c" stroke-width="2.2" stroke-linejoin="round"/>` },
+  // 게임 패드
+  game: { g1:'#b2f2bb', g2:'#38d9a9', draw: g=>`
+    <path d="M7 8.5 h10 a4.5 4.5 0 0 1 4.4 5.4 l-0.9 4.2 a2.3 2.3 0 0 1 -4 1 L14.3 16.5 h-4.6 L7.5 19.1 a2.3 2.3 0 0 1 -4 -1 l-0.9 -4.2 A4.5 4.5 0 0 1 7 8.5 Z" fill="url(#${g})" stroke="#087f5b" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M7.5 11.5 v3 M6 13 h3" stroke="#087f5b" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="16" cy="12" r="1.1" fill="#087f5b"/><circle cx="17.8" cy="14.2" r="1.1" fill="#087f5b"/>` },
+  // 상점 가방
+  shop: { g1:'#ffd8a8', g2:'#ff922b', draw: g=>`
+    <path d="M5 8.5 h14 l-1.1 11 a1.6 1.6 0 0 1 -1.6 1.4 H7.7 a1.6 1.6 0 0 1 -1.6 -1.4 Z" fill="url(#${g})" stroke="#d9480f" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M9 10.5 V7 a3 3 0 0 1 6 0 v3.5" fill="none" stroke="#d9480f" stroke-width="2.2" stroke-linecap="round"/>` },
+  // 편지 봉투
+  mail: { g1:'#d0ebff', g2:'#74c0fc', draw: g=>`
+    <rect x="3.5" y="6" width="17" height="12.5" rx="2.2" fill="url(#${g})" stroke="#1971c2" stroke-width="2.2"/>
+    <path d="M4.5 7.5 L12 13 L19.5 7.5" fill="none" stroke="#1971c2" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` },
+  // 보호자(어른 + 아이)
+  parent: { g1:'#e5dbff', g2:'#9775fa', draw: g=>`
+    <circle cx="9" cy="7" r="3" fill="url(#${g})" stroke="#5f3dc4" stroke-width="2"/>
+    <path d="M3.5 20 v-2.5 a5.5 5.5 0 0 1 11 0 V20 Z" fill="url(#${g})" stroke="#5f3dc4" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="17" cy="10.5" r="2.2" fill="url(#${g})" stroke="#5f3dc4" stroke-width="1.8"/>
+    <path d="M13.5 20 v-1.6 a3.5 3.5 0 0 1 7 0 V20 Z" fill="url(#${g})" stroke="#5f3dc4" stroke-width="1.8" stroke-linejoin="round"/>` },
 };
 
 // 스티커 아이콘 한 개를 문자열로 만든다. name 은 UI_ICONS 의 키만 허용한다.
@@ -492,7 +511,7 @@ $('#btn-sfx').addEventListener('click', ()=>{
 const SCREEN_META = {
   start:['',''], create:['로봇 만들기','나만의 친구를 만들어요'],
   myroom:['마이룸','로봇이 살아있는 나의 공간'],
-  games:['미니게임','루미 연습실 · 고장 탐정 · 정렬'],
+  games:['루미 원정대','원정 · 연습 4종 · 쉬어가기'],
   workshop:['공작소','다시 칠하고, 성격을 만들고, 물어보기'],
   shop:['상점','부품과 스킨을 구경해요'],
   mail:['우편함','선생님과 루미의 편지'],
@@ -813,6 +832,14 @@ function setVoiceChat(on){
   localStorage.setItem('roomi_voice_chat', on ? '1' : '0');
   const cb = $('#set-voice-chat'); if(cb) cb.checked = !!on;
 }
+// v1.89 D4: 주소의 #demokey=… 를 한 번 읽어 탭 세션에만 두고, 주소창에서는 지운다(서버 로그에 남지 않는다)
+(function captureDemoKey(){
+  const m = String(location.hash || '').match(/demokey=([\w-]+)/);
+  if (!m) return;
+  try{ sessionStorage.setItem('roomi_demo_key', m[1]); }catch(_){}
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(_){}
+})();
+
 async function api(path, body, timeoutMs, method){
   const o = { headers:{} };
   if(body){ o.method='POST'; o.headers['Content-Type']='application/json'; o.body=JSON.stringify(body); }
@@ -821,6 +848,8 @@ async function api(path, body, timeoutMs, method){
   if(tk) o.headers['X-Token'] = tk;
   // ★ 2026-11-28 보안: 보호자 확인을 통과한 탭에서만 보호자 세션 토큰을 붙인다(서버가 맞는 계정·만료를 확인한다)
   const pt = sessionStorage.getItem('roomi_parent_tok'); if(pt) o.headers['X-Parent'] = pt;
+  // v1.89 D4: 발표용 데모 키(엄격 모드 서버에서만 쓰인다)
+  const dk = sessionStorage.getItem('roomi_demo_key'); if(dk) o.headers['X-Demo-Key'] = dk;
   const ac = new AbortController(); o.signal = ac.signal;
   // ★ v1.43: 1차 LLM(EXAONE)은 추론 때문에 20초 이상 걸릴 수 있다.
   //   프론트가 먼저 끊으면 «모델은 답했는데 아이 화면엔 실패» 가 되므로 여유를 둔다.
@@ -6309,7 +6338,8 @@ async function openTower(){
   try{ t = await api('/api/tower/today', undefined, 12000, 'GET'); }
   catch(e){
     if(modal.classList.contains('hidden')) return;   // 기다리는 사이 창이 닫혔으면 조용히 물러난다
-    twShowError(e.message);
+    // v1.89 D2: 등불이 없으면 오류 대신 «내 방으로 가기» 안내
+    twShowError(e.message, !!(e.data && e.data.needLamp));
     return;
   }
   if(modal.classList.contains('hidden')) return;     // 닫힌 뒤 도착한 응답은 무시한다
@@ -6328,9 +6358,12 @@ async function openTower(){
   else twRenderFloor();
 }
 
-function twShowError(msg){
+function twShowError(msg, withLampGo){
   const body = $('#tw-question'); if(!body) return;
-  body.innerHTML = `<div class="tw-error">🌫️ ${esc(msg || '탑을 불러오지 못했어요')}</div>`;
+  body.innerHTML = `<div class="tw-error">🌫️ ${esc(msg || '탑을 불러오지 못했어요')}</div>` +
+    (withLampGo ? '<button type="button" class="btn ghost tw-lamps-go">내 방으로 가기</button>' : '');
+  const go = body.querySelector('.tw-lamps-go');
+  if(go) go.addEventListener('click', () => { closeGame('game-tower'); goNav('myroom'); });
 }
 
 function twRenderFloor(){

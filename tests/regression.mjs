@@ -782,7 +782,7 @@ async function expedition() {
   try {
     await waitReady();
     console.log(`RooMi 회귀 테스트 · 서버 ${BASE} · DB ${DB_FILE}`);
-    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition();
+    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition(); await convention();
   } catch (e) {
     console.log('\n[실행 오류] ' + e.message);
     code = 1;
@@ -798,3 +798,19 @@ async function expedition() {
     process.exitCode = code;
   }
 })();
+
+// ─── v1.89 API 규약: 선행 조건은 409 · 실패에는 reason ───
+async function convention() {
+  await test('규약: 등불이 없는 새 사용자의 탑은 409(needLamp) 로 응답한다', async () => {
+    const u = await newUser('conv409');
+    const r = await api('/api/tower/today', { token: u.token });
+    assert(r.status === 409, `409 가 아니다: ${r.status}`);
+    assert(r.data && r.data.needLamp === true, 'needLamp 가 없다');
+  });
+  await test('규약: 없는 상품 구매는 400 + reason bad_item', async () => {
+    const u = await newUser('convshop');
+    const r = await api('/api/shop/buy', { method: 'POST', token: u.token, body: { itemId: 987654 } });
+    assert(r.status === 400, `400 이 아니다: ${r.status}`);
+    assert(r.data && r.data.reason === 'bad_item', `reason: ${r.data && r.data.reason}`);
+  });
+}

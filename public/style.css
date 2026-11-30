@@ -1876,6 +1876,7 @@ button.world-chip{font-family:inherit;line-height:inherit;letter-spacing:inherit
 .gl-cover-balance{background:linear-gradient(135deg,#ffd27a,#f5a524)}
 .gl-cover-estimate{background:linear-gradient(135deg,#7cc8ff,#1d4f9c)}
 .gl-cover-reverse{background:linear-gradient(135deg,#c084fc,#6d28d9)}
+.gl-cover-sort{background:linear-gradient(135deg,#818cf8,#3730a3)}
 .gl-cover-balance .gl-cover-label{color:rgba(90,50,0,.72);text-shadow:none}
 .gl-card-body{display:flex;flex-direction:column;gap:7px;padding:14px 16px 16px;min-height:152px}
 .gl-card .mg-tag{position:static;align-self:flex-start;font-size:9.5px;padding:3px 8px}
@@ -2789,12 +2790,23 @@ body.focus-live #chat-fab{z-index:105}
 }
 
 /* 쉬어가기 카드(빛의 병 정리) — 큰 커버 대신 작은 카드 */
-#btn-sort.gl-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;text-align:left;cursor:pointer;font:inherit;color:var(--ink);min-width:260px;max-width:420px;box-shadow:0 4px 14px rgba(15,27,45,.05)}
-#btn-sort.gl-card:hover{border-color:var(--primary)}
-#btn-sort .gl-title{display:block;font-size:16px;margin-bottom:4px}
-#btn-sort .gl-desc{display:block;color:var(--ink-2);font-size:12.5px;line-height:1.5}
 
 /* 3D 섬 위에서도 원정 방 화면이 보이도록 (섬 화면 위 모달) */
 #expedition-modal.modal{z-index:300}
 #island-canvas{width:100%;height:100%;display:block;outline:none;touch-action:none}
 .isl-hud{position:absolute;top:12px;left:12px;display:flex;gap:8px;flex-wrap:wrap;z-index:2}
+
+/* 3D 섬 조작 안내 (v1.89): 아래쪽 조작 바 + 첫 방문 안내 카드 */
+.isl-controls{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:2;max-width:calc(100% - 24px);
+  padding:8px 14px;border-radius:999px;background:rgba(8,18,32,.62);color:#fff;font-size:12.5px;font-weight:700;
+  letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(8px);pointer-events:none}
+@media (max-width:640px){.isl-controls{white-space:normal;text-align:center;border-radius:14px;font-size:12px}}
+.isl-tip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;width:min(320px,calc(100% - 32px));
+  background:#fff;color:var(--ink);border-radius:18px;padding:18px 18px 14px;box-shadow:0 18px 48px rgba(0,0,0,.28)}
+.isl-tip.hidden{display:none}
+.isl-tip ul{margin:10px 0 14px;padding-left:18px;line-height:1.8;font-size:13.5px}
+.isl-tip .btn{width:100%}
+
+/* 아이콘 정렬 (v1.89): 제목 앞 uiIcon */
+h2 i[data-icon],h3 i[data-icon],b i[data-icon]{font-style:normal;display:inline-block;vertical-align:middle}
+h2 i[data-icon] svg,h3 i[data-icon] svg,b i[data-icon] svg{vertical-align:-3px;margin-right:4px}

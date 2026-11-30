@@ -113,7 +113,11 @@ try{ db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
 const DEMO_NICK = '데모_루미';
 // ★ 2026-11-28 정리: 정보성 로그(준비 상태·집계)는 ROOMI_LOG=1 일 때만 찍는다. 경고(⚠️)와 오류는 항상 찍는다.
 const logInfo = (...a) => { if(process.env.ROOMI_LOG === '1') console.log(...a); };
-const DEMO_ENABLED = process.env.ROOMI_DEMO === '1';   // 발표용 데모 경로는 명시적으로 켠 서버에서만 열린다
+const DEMO_ENABLED = process.env.ROOMI_DEMO === '1';
+// ★ v1.89 D4: 엄격 모드(ROOMI_DEMO_STRICT=1)면 /api/demo/seed 는 ROOMI_DEMO_KEY 와 같은 X-Demo-Key 가 있어야 한다.
+//   공개 서버에서는 ROOMI_DEMO 자체를 끄는 것이 원칙이고, 발표 서버는 엄격 모드 + 키를 함께 쓴다.
+const DEMO_STRICT = process.env.ROOMI_DEMO_STRICT === '1';
+const DEMO_KEY = process.env.ROOMI_DEMO_KEY || '';   // 발표용 데모 경로는 명시적으로 켠 서버에서만 열린다
 
 // ★ P0-5 경제 확장: 소지품(1회 보유) / 소모품(반복 구매) 구분
 try{ db.exec('ALTER TABLE items ADD COLUMN consumable INTEGER NOT NULL DEFAULT 0'); }catch{}
@@ -2709,6 +2713,8 @@ app.post('/api/demo/lamps', (req,res)=>{
 app.post('/api/demo/seed', (req,res)=>{
   const u = authUser(req);
   if (!u) return res.status(401).json({error:'로그인이 필요해요'});
+  // v1.89 D4: 엄격 모드에서는 데모 키가 있어야만 데모 계정을 다시 만든다(일반 로그인 사용자의 탈취 방지)
+  if (DEMO_STRICT && (!DEMO_KEY || !secretMatches(req.get('x-demo-key'), DEMO_KEY))) return res.status(403).json({error:'발표용 데모 키가 필요해요'});
   const nickname = DEMO_NICK;
   let demo = db.prepare('SELECT * FROM users WHERE nickname=?').get(nickname);
   if(!demo){
@@ -3670,19 +3676,20 @@ app.post('/api/shop/buy', (req,res)=>{
   const u = authUser(req);
   if (!u) return res.status(401).json({error:'로그인이 필요해요'});
   const it = db.prepare('SELECT * FROM items WHERE id=?').get(Number(req.body && req.body.itemId));
-  if (!it) return res.status(400).json({error:'잘못된 요청'});
+  // v1.89 상태 코드 규약: 400 = 요청이 잘못됨, 409 = 요청은 맞지만 지금 상태로는 안 됨. 실패에는 reason 을 붙인다.
+  if (!it) return res.status(400).json({ok:false, reason:'bad_item', error:'잘못된 요청'});
   // ★ V11 주말 한정: 프론트를 우회해도 살 수 없도록 서버에서 막는다
   if(!itemAvailable(it, todayDow())){
     const ended = it.sale_end && new Date(String(it.sale_end).slice(0,10) + 'T23:59:59+09:00').getTime() < Date.now();
-    return res.status(400).json({error: ended ? '판매가 끝난 상품이에요' : '오늘은 살 수 없는 한정 아이템이에요! 주말에 다시 만나요 😊'});
+    return res.status(409).json({ok:false, reason: ended ? 'ended' : 'not_today', error: ended ? '판매가 끝난 상품이에요' : '오늘은 살 수 없는 한정 아이템이에요! 주말에 다시 만나요 😊'});
   }
   // ★ P1-4 소지품(consumable=0)은 1회만 보유 가능 — 서버에서 거부(프론트 우회 방지)
   const existing = db.prepare('SELECT id FROM inventory WHERE user_id=? AND item_id=?').get(u.id, it.id);
-  if(existing && !it.consumable) return res.status(409).json({error:'이미 가지고 있어요'});
+  if(existing && !it.consumable) return res.status(409).json({ok:false, reason:'owned', error:'이미 가지고 있어요'});
   // ★ v1.65: 이번 주 특가 상품은 8할 가격으로 결제한다(서버가 가격을 결정).
   const price = ensureWeeklySale().has(it.id) ? weeklyPriceOf(it) : it.price;
   const upd = db.prepare('UPDATE users SET cell_balance = cell_balance - ? WHERE id=? AND cell_balance >= ?').run(price, u.id, price);
-  if (upd.changes === 0) return res.status(400).json({error:'셀이 부족해요!'});
+  if (upd.changes === 0) return res.status(409).json({ok:false, reason:'not_enough_cells', error:'셀이 부족해요!'});
   db.prepare('INSERT INTO cell_tx(user_id,amount,source) VALUES(?,?,?)').run(u.id, -price, 'shop');
   if (existing) db.prepare('UPDATE inventory SET qty=qty+1 WHERE id=?').run(existing.id);
   else db.prepare('INSERT INTO inventory(user_id,item_id,qty) VALUES(?,?,1)').run(u.id, it.id);
@@ -4203,6 +4210,14 @@ function adminKeyMatches(k){
   try{
     const a = crypto.createHash('sha256').update(String(k == null ? '' : k)).digest();
     const b = crypto.createHash('sha256').update(String(ADMIN_KEY)).digest();
+    return crypto.timingSafeEqual(a, b);
+  }catch(e){ return false; }
+}
+// 임의의 비밀 값 비교(타이밍 안전). adminKeyMatches 와 같은 방식이지만 비밀을 인자로 받는다.
+function secretMatches(k, secret){
+  try{
+    const a = crypto.createHash('sha256').update(String(k == null ? '' : k)).digest();
+    const b = crypto.createHash('sha256').update(String(secret)).digest();
     return crypto.timingSafeEqual(a, b);
   }catch(e){ return false; }
 }
@@ -6608,7 +6623,8 @@ app.get('/api/tower/today', (req,res)=>{
   const day = today();
   const { lamps } = lampsFor(u.id);
   const deck = towerDeckFor(u.id, day, lamps);
-  if(!deck.length) return res.status(404).json({ error:'기억 등불이 아직 없어요. 루미에게 뭔가 가르쳐 줄래?' });
+  // v1.89 D2: 등불이 없는 것은 «아직 조건이 안 됨» 이라 409 + needLamp(없는 자원 404 와 구분)
+  if(!deck.length) return res.status(409).json({ error:'기억 등불이 아직 없어요. 루미에게 뭔가 가르쳐 줄래?', needLamp:true });
   const boss = towerIsBoss(day);
   const floors = towerStateFor(u.id, day, deck, boss);
   // ★ 2026-11-28 화면용: 층마다 등불이 얼마나 흐려졌는지(decay 0~100)와 보스 층 여부. 규칙은 바꾸지 않는다.
