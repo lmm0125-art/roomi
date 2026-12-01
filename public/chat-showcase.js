@@ -3,7 +3,7 @@
 //   renderJudgeLine · renderExplainCard · renderLearnTrack)로 그리고, 모델은 한 번도 부르지 않는다.
 //   src 표기: 'rule' = 서버 규칙이 만드는 문장(글자 그대로 서버 코드와 대조됨, tests/unit.mjs «showcase:»)
 //             'example' = 모델이 매번 다르게 말할 자리를 대신하는 예시 문장(화면에 «예시» 라고 적는다)
-//   사용하는 단계 종류: user · bot · draft · verdict · toast · caption · label(답변 방식 소제목)
+//   사용하는 단계 종류: user · bot · leak(초안 → 서버 최종 문장) · verdict · toast · caption · label(답변 방식 소제목)
 
 // 공통 개념 카드(서버 seed 와 같은 값): 분수의 덧셈
 const SHOW_CONCEPT = '분수의 덧셈';
@@ -48,8 +48,8 @@ const SCRIPT = [
     caption: 'L2 · 비유 — 한 단계만 내려간다 (단계는 서버 상태가 정함)',
     steps: [
       { user: '힌트 한 단계 더 주세요' },
-      // 실제 서버 확인: 카드 analogy + hint_l2 를 2문장으로 줄인 것(질문 문장은 2문장 제한에서 잘린다)
-      { bot: '피자를 같은 크기로 다시 자른 뒤 조각 수를 세기 피자를 2조각과 3조각으로 자르면 크기가 달라. 같은 크기로 다시 잘라야 더할 수 있어.', src: 'rule', lvl: 2, stuck: 'concept', judge: true },
+      // 실제 서버 확인(2026-12-01 수정 후): 비유 + 힌트 첫 문장을 한 문장으로 묶고, 질문으로 끝난다
+      { bot: '피자를 같은 크기로 다시 자른 뒤 조각 수를 세기 피자를 2조각과 3조각으로 자르면 크기가 달라. 이걸 네 생활에서 본 적 있어?', src: 'rule', lvl: 2, stuck: 'concept', judge: true },
     ],
   },
   {
@@ -120,14 +120,15 @@ const SCRIPT = [
     ],
   },
   {
-    // 보류: 스트리밍 응답에서는 모델 초안이 화면에 먼저 보이고, 서버는 뒤에 힌트만 덧붙인다(코드 확인).
-    // 사용자가 결정하기 전까지 재생에서 뺀다(runner 가 pending 을 건너뛴다).
-    seg: '정답 유출 차단', tags: ['A8'], src: 'rule', mode: 'learn', stage: 'L3', pending: 'stream-leak',
+    // 정답 유출 차단(A8): 모델 초안이 먼저 흘러나오고, 서버가 보낸 최종 문장(L3 힌트)으로 말풍선이 바뀐다.
+    // 실제 흐름과 같다: delta 로 초안이 붙고, done.reply 를 chatAddLive.end() 가 말풍선에 반영한다(2026-12-01 수정).
+    seg: '정답 유출 차단', tags: ['A8'], src: 'mixed', mode: 'learn', stage: 'L3',
     caption: '정답 유출 차단 — 모델 초안에 «정답은 …» 이 들어 있으면 서버가 지우고 L3 힌트로 바꾼다',
     steps: [
       { user: '5/6 맞지? 답만 확인해 줘' },
-      { draft: '정답은 5/6 이야' },
-      { bot: '1/2 를 6조각 크기로 다시 나타내 적어 보자.', src: 'rule', lvl: 3, stuck: 'concept', judge: true },
+      { caption: '정답이 새어 나와도 L3 힌트로 바꿔요 · 규칙 문장', src: null },
+      // draft: 모델이 흘려 보낸 초안(예시) · final: 서버 최종 문장 = 카드 hint_l3 (규칙 문장)
+      { leak: { draft: '정답은 5/6 이야', final: '1/2 를 6조각 크기로 다시 나타내 적어 보자.', lvl: 3, stuck: 'concept', judge: true } },
     ],
   },
   {
@@ -297,13 +298,28 @@ const SCRIPT = [
     scrollLog();
   }
 
+  // 정답 유출 차단(A8): 모델 초안이 먼저 한 글자씩 흘러나오고, 서버가 보낸 최종 문장으로 말풍선이 바뀐다.
+  //   실제 흐름과 같다: delta 로 초안을 붙이고, done.reply 를 chatAddLive.end() 가 말풍선에 반영한다.
+  async function leakStep(st, my, isLearn) {
+    await sleep(700, my);
+    const live = chatAddLive('assistant', false);
+    for (const ch of Array.from(st.draft)) { live.push(ch); await sleep(35, my); }
+    await sleep(600, my);
+    live.end(st.final);                              // 말풍선을 서버 최종 문장으로 바꾼다(실제 클라이언트와 같은 경로)
+    if (ttsOn) speak(st.final);
+    const r = { explain: { concept: SHOW_CONCEPT }, session: { stuckType: st.stuck || null }, frustration: false, solved: false };
+    if (isLearn && st.lvl) { await sleep(250, my); renderHintMeta(qs('#chat-log'), st.lvl, r, { inert: true }); }
+    if (st.judge) renderJudgeLine(qs('#chat-log'), st.lvl || 0, r);
+    scrollLog();
+  }
+
   async function doStep(st, my, isLearn) {
+    if ('leak' in st) { await leakStep(st.leak, my, isLearn); return; }
     if ('user' in st) { await sleep(600, my); chatAdd('user', st.user); return; }
     if ('bot' in st) { await botStep(st, my, isLearn); return; }
-    if ('draft' in st) { addCaption('아이에게는 안 보이는 모델 초안: «' + st.draft + '» → 차단됨', 'example', 'draft'); await sleep(300, my); return; }
     if ('verdict' in st) { await sleep(250, my); renderExplainCard(st.verdict, st.concept); return; }
     if ('toast' in st) { toast(st.toast); await sleep(900, my); return; }
-    if ('caption' in st) { addCaption(st.caption, st.src || 'rule'); return; }
+    if ('caption' in st) { addCaption(st.caption, st.src === undefined ? 'rule' : st.src); return; }
     if ('label' in st) { setStyleButtons(st.style); addCaption('답하는 방식: ' + st.label, null, 'mini'); await sleep(400, my); }
   }
 

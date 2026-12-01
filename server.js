@@ -4743,6 +4743,24 @@ const STUCK_TYPES = ['concept','procedure','reading','careless'];
 //   두 파이프라인(/api/chat · /api/chat/stream)이 같은 문장을 쓰도록 상수로 모은다.
 const L1_CHOICE_RULE = '[되묻기 방식] 되묻기는 열린 질문 대신 두 가지 구체적 선택지를 제시해라 (예: «분모를 먼저 통분해야 할까, 분자를 먼저 정리할까?»). 선택지 어느 쪽도 정답을 직접 알려주면 안 된다.';
 // ★ v1.70 ③c: LLM 실패 시 규칙 폴백 대사에도 «두 가지 선택지» 예시를 넣는다(계약 통일).
+// ★ 2026-12-01: 맞는 카드가 없는 학습 턴의 중립 문장. 챕터·무작위 후보 카드 문장이나 주간 주제 문구 대신 쓴다.
+const LEARN_NEUTRAL_LINE = '지금은 생각이 잠깐 꼬였어. 다시 말해 줄래?';
+// ★ 2026-12-01 L2 비유 문장: 비유와 힌트의 첫 문장을 한 문장으로 묶고, 질문 «이걸 네 생활에서 본 적 있어?» 를 맨 뒤에 둔다.
+//   학습 응답은 2문장 제한(limitSentences)을 거치는데, 예전 순서(비유 · 힌트 2문장 · 질문)는 질문이 잘렸다.
+//   묶은 문장이 너무 길면 질문이 살도록 앞부분을 줄인다(질문은 줄이지 않는다).
+function l2BridgeLine(card){
+  const ana = String((card && card.analogy) || '').trim();
+  const h2 = String((card && card.hint_l2) || '').trim();
+  const h2First = (h2.match(/^[^.!?…]+[.!?…]?/) || [''])[0].trim();
+  let body = [ana, h2First].filter(Boolean).join(' ');
+  // 너무 길면 문장이 끊기지 않게 온전한 한쪽(힌트 첫 문장 → 비유)을 고른다. 둘 다 길 때만 어절에서 자른다.
+  if(body.length > 60){
+    if(h2First && h2First.length <= 60) body = h2First;
+    else if(ana && ana.length <= 60) body = ana.replace(/[,·—\s]+$/, '') + '.';
+    else body = body.slice(0, 60).replace(/\s+\S*$/, '').replace(/[,·—\s]+$/, '') + '.';
+  }
+  return (body ? body + ' ' : '') + '이걸 네 생활에서 본 적 있어?';
+}
 const L1_FALLBACK_LINE = '같이 한 단계씩 해 보자. «예시를 먼저 볼까, 아니면 문제를 다시 읽어 볼까?» 둘 중 하나만 골라 보자.';
 // ★ 2026-11-27 (v1.81): L1 되묻기 회전 — 같은 문장이 연달아 나오면 «고장난 로봇» 처럼 보인다.
 //   카드의 hint_l1 + 미리 쓴 2문장을 세션 턴 수로 돌려 쓴다. 모델 호출은 0회(규칙 문장).
@@ -4855,6 +4873,8 @@ function buildChatContext(u, mode, msg, day, style = 'auto'){
         String(c.tags||'').split(',').some(t => t.trim() && msg.includes(t.trim()))
       ) || null)
     : null;
+  // ★ 2026-12-01: 이 턴과 실제로 맞는 카드만 폴백 문장에 쓴다(matchCards 의 챕터·무작위 후보는 제외).
+  let relevantCard = focusCard;
   const sess = mode === 'learn' ? getSession(u.id, day, 'learn') : null;
   const baseLevel = sess ? stageLevel(sess.stage) : 1;
   // ★ «힌트 한 단계 더» 버튼 고정 문구 화이트리스트 — 키워드(모르겠/몰라)가 없어도 즉시 한 단계 올린다.
@@ -4881,7 +4901,7 @@ function buildChatContext(u, mode, msg, day, style = 'auto'){
   if(mode === 'learn' && sess && sess.concept){
     const cpt = String(sess.concept);
     const hit = msg.includes(cpt) || (CARD_ALIASES[cpt] || []).some(a => aliasHit(msg, String(a)));
-    if(!hit){ const fixed = teachCardFor(cpt); if(fixed) cards = [fixed]; }
+    if(!hit){ const fixed = teachCardFor(cpt); if(fixed){ cards = [fixed]; relevantCard = fixed; } }
   }
   // ★ v1.80: 이번 턴이 «설명» 인지 «유도» 인지 먼저 정한다.
   const intent = mode === 'learn' ? routeLearnIntent(msg, sess) : 'chat';
@@ -4905,7 +4925,7 @@ function buildChatContext(u, mode, msg, day, style = 'auto'){
     const fl = fogHeaviestReadonly(u.id, 60);
     if(fl) fogNote = `[기억 안개] 루미는 «${fl.topic}» 을(를) 많이 잊었다. 이 개념이 나오면 스스로 확신 있던 말을 어색하게 말하고 «어렸을 때 확실했는데…» 하며 아이에게 다시 가르쳐 달라 고할 수 있다(단 퀴즈 정답은 여전히 절대 말하지 않는다).`;
   }
-  return { robot, profile, topic, moodNote, cards, focusCard, sess, baseLevel, confused, gotIt,
+  return { robot, profile, topic, moodNote, cards, focusCard, relevantCard, sess, baseLevel, confused, gotIt,
     wantLevel, knownConcept, stuckGuess, cardText, hist, sessionMemo, memText, fogNote,
     interest, fade, frustrated, intent, direct };
 }
@@ -5975,6 +5995,8 @@ app.post('/api/chat', async (req,res)=>{
       ) || null)
     : null;
   // ★ v1.51 «대화 상태» — 같은 단계를 계속 반복하지 않게 서버가 단계를 들고 있는다.
+  // ★ 2026-12-01: 이 턴과 실제로 맞는 카드만 폴백 문장에 쓴다(matchCards 의 챕터·무작위 후보는 제외).
+  let relevantCard = focusCard;
   const sess = mode === 'learn' ? getSession(u.id, day, 'learn') : null;
   const baseLevel = sess ? stageLevel(sess.stage) : 1;
   // ★ «힌트 한 단계 더» 버튼 고정 문구 화이트리스트 — 키워드(모르겠/몰라)가 없어도 즉시 한 단계 올린다.
@@ -6008,7 +6030,7 @@ app.post('/api/chat', async (req,res)=>{
   if(mode === 'learn' && sess && sess.concept){
     const cpt = String(sess.concept);
     const hit = msg.includes(cpt) || (CARD_ALIASES[cpt] || []).some(a => aliasHit(msg, String(a)));
-    if(!hit){ const fixed = teachCardFor(cpt); if(fixed) cards = [fixed]; }
+    if(!hit){ const fixed = teachCardFor(cpt); if(fixed){ cards = [fixed]; relevantCard = fixed; } }
   }
   const cardText = cards.map(c => {
     if(wantLevel <= 1) return `- ${c.concept}: «${c.hint_l1}» — 이 문장을 그대로 아이에게 물어라. 개념을 설명하지 마라.`;
@@ -6087,7 +6109,7 @@ ${memText ? `[루미가 기억하는 것]\n${memText}\n` : ''}[출력] JSON만: 
 
   // ★ 학습 모드: 정답 누설 차단
   if(mode === 'learn' && /(정답은|정답:|```)/.test(reply)){
-    reply = (cards[0] && cards[0].hint_l3) || '정답 대신 힌트를 줄게. 먼저 스스로 한 단계만 해 볼까?';
+    reply = (relevantCard && relevantCard.hint_l3) || '정답 대신 힌트를 줄게. 먼저 스스로 한 단계만 해 볼까?';
     hintLevel = 3; finalLevel = 3;
   }
   // ★ v1.51: 배움 모드에서는 «두 문장» 이면 충분하다. 길면 아이가 생각을 멈춘다.
@@ -6098,29 +6120,32 @@ ${memText ? `[루미가 기억하는 것]\n${memText}\n` : ''}[출력] JSON만: 
   //   → L1 은 반드시 되묻기, L2 는 비유, L3 는 다음 한 단계. 세 단계가 구조적으로 달라진다.
   // ★ v1.78: L3 인데 «다독임» 문장이 나오면(모델이 좌절 지시를 따라감) 실제 «다음 한 단계» 로 교체.
   if(mode === 'learn' && finalLevel >= 3 && /(괜찮아|자라|숨 한 번|기분은|편해졌)/.test(reply)){
-    const c3 = cards[0] || {};
+    const c3 = relevantCard || {};
     reply = `${String(c3.hint_l3 || '').trim() || '먼저 한 단계만 해 보자.'} 지금 해 볼래?`;
   }
   if(mode === 'learn'){
     const endsWithQ = /(까|래|니|어때|볼까|줄래|싶어|맞아|알겠어|있어|없어|볼래|했어|될까|줄까)\s*[?？]\s*$/.test(reply.trim());
     if(!endsWithQ){
-      const c = cards[0] || {};
-      if(finalLevel <= 1){
-        reply = `같이 생각해 보자. ${l1LineFor(cards[0], knownConcept, sess ? sess.turns : 0) || L1_FALLBACK_LINE}`;
-      }else if(finalLevel === 2){
-        const ana = String(c.analogy || '').trim();
-        const h2 = String(c.hint_l2 || '').trim();
-        reply = `${ana ? ana + ' ' : ''}${h2 ? h2 + ' ' : ''}이걸 네 생활에서 본 적 있어?`.trim();
+      // ★ 2026-12-01: 맞는 카드가 없으면 카드 문장을 쓰지 않고 중립 문장을 낸다.
+      if(!relevantCard){
+        reply = LEARN_NEUTRAL_LINE;
       }else{
-        const h3 = String(c.hint_l3 || '').trim();
-        reply = `${h3 || '먼저 한 단계만 해 보자.'} 지금 해 볼래?`;
+        const c = relevantCard;
+        if(finalLevel <= 1){
+          reply = `같이 생각해 보자. ${l1LineFor(c, knownConcept, sess ? sess.turns : 0) || L1_FALLBACK_LINE}`;
+        }else if(finalLevel === 2){
+          reply = l2BridgeLine(c);
+        }else{
+          const h3 = String(c.hint_l3 || '').trim();
+          reply = `${h3 || '먼저 한 단계만 해 보자.'} 지금 해 볼래?`;
+        }
+        reply = limitSentences(reply, 2, 110);
       }
-      reply = limitSentences(reply, 2, 110);
     }
   }
   if(!reply){
     reply = mode==='learn'
-      ? ((cards[0] && cards[0].hint_l1) || L1_FALLBACK_LINE)   // ★ v1.70 ③c: 폴백도 «두 가지 선택지» 예시로 통일
+      ? (relevantCard ? (relevantCard.hint_l1 || L1_FALLBACK_LINE) : LEARN_NEUTRAL_LINE)   // ★ v1.70 ③c: 폴백도 «두 가지 선택지» 예시로 통일
       : '지금은 생각이 잠깐 멈췄어. 다시 말해 줄래?';
     hintLevel = mode==='learn' ? 1 : null;
   }
@@ -6877,15 +6902,16 @@ ${c.memText}
     // ★ 2026-12-01 버그 수정: 스트리밍 규칙 폴백도 단계별 문장을 쓴다(L2 비유 · L3 다음 한 단계).
     //   예전에는 모든 단계가 hint_l1 을 써서, 배지는 L2/L3 인데 말풍선에는 L1 문장이 나왔다.
     //   비스트리밍 /api/chat 의 단계별 규칙 문장과 같은 규칙을 쓴다. 직접 설명(direct)은 기존처럼 L1 문장.
-    const card0 = c.cards[0] || {};
+    // ★ 2026-12-01: 이 턴과 맞는 카드(c.relevantCard)만 쓴다. 맞는 카드가 없으면 중립 문장(챕터·무작위 후보 카드 금지).
+    const card0 = c.relevantCard || {};
     const lv = c.direct ? 1 : Math.max(1, Math.min(3, Number(c.wantLevel) || 1));
-    const ana = String(card0.analogy || '').trim();
-    const h2 = String(card0.hint_l2 || '').trim();
     const h3 = String(card0.hint_l3 || '').trim();
-    if(mode === 'learn' && lv >= 3 && h3){
+    if(mode === 'learn' && !c.relevantCard){
+      reply = LEARN_NEUTRAL_LINE;
+    } else if(mode === 'learn' && lv >= 3 && h3){
       reply = `${h3} 지금 해 볼래?`;
-    } else if(mode === 'learn' && lv === 2 && (ana || h2)){
-      reply = `${ana ? ana + ' ' : ''}${h2 ? h2 + ' ' : ''}이걸 네 생활에서 본 적 있어?`.trim();
+    } else if(mode === 'learn' && lv === 2 && (String(card0.analogy || '').trim() || String(card0.hint_l2 || '').trim())){
+      reply = l2BridgeLine(card0);
     } else {
       reply = mode === 'learn'
         ? (card0.hint_l1 || L1_FALLBACK_LINE)   // ★ v1.70 ③c: 폴백도 «두 가지 선택지» 예시로 통일
@@ -6901,7 +6927,7 @@ ${c.memText}
   //   최종 표시·저장이 누설본을 그대로 쓰지 않게 한다(프론트는 done.reply 를 최종 텍스트로 반영).
   let hintLevel = mode === 'learn' ? (c.direct ? null : c.wantLevel) : null;
   if(mode === 'learn' && /(정답은|정답:|```)/.test(reply)){
-    reply = (c.cards[0] && c.cards[0].hint_l3) || '정답 대신 힌트를 줄게. 먼저 스스로 한 단계만 해 볼까?';
+    reply = (c.relevantCard && c.relevantCard.hint_l3) || '정답 대신 힌트를 줄게. 먼저 스스로 한 단계만 해 볼까?';
     hintLevel = 3;
     send({ type:'delta', text: reply });
   }

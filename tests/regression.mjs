@@ -782,7 +782,7 @@ async function expedition() {
   try {
     await waitReady();
     console.log(`RooMi 회귀 테스트 · 서버 ${BASE} · DB ${DB_FILE}`);
-    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition(); await convention(); await fallbackLevels();
+    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition(); await convention(); await fallbackLevels(); await neutralAndBridge();
   } catch (e) {
     console.log('\n[실행 오류] ' + e.message);
     code = 1;
@@ -839,4 +839,48 @@ async function fallbackLevels() {
     assert(l3 && l3.hintLevel === 3, `L3 단계가 아니다: ${l3 && l3.hintLevel}`);
     assert(l3.reply.startsWith('1/2 를 6조각 크기로') && l3.reply.endsWith('지금 해 볼래?'), `L3 문장이 아니다: ${l3.reply}`);
   });
+}
+
+// ─── 2026-12-01: 맞는 카드가 없으면 주간 주제 문장 없이 중립 문장을 쓰고, L2 의 질문은 잘리지 않는다 ───
+async function neutralAndBridge() {
+  const NEUTRAL = '지금은 생각이 잠깐 꼬였어. 다시 말해 줄래?';
+  // 두 엔드포인트 모두에서 한 턴을 보낸다(같은 사용자 흐름으로)
+  const plain = async (token, message, style = 'auto') => {
+    const r = await api('/api/chat', { method: 'POST', token, body: { mode: 'learn', message, style } });
+    assert(r.status === 200, `/api/chat ${r.status}`);
+    return r.data;
+  };
+  const streamed = async (token, message, style = 'auto') => {
+    const res = await fetch(BASE + '/api/chat/stream', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Token': token },
+      body: JSON.stringify({ mode: 'learn', message, style }) });
+    const text = await res.text();
+    return text.split('\n\n').map(s => s.trim()).filter(s => s.startsWith('data:'))
+      .map(s => { try { return JSON.parse(s.slice(5).trim()); } catch { return null; } })
+      .find(j => j && j.type === 'done') || null;
+  };
+  const endpoints = [['/api/chat', plain], ['/api/chat/stream', streamed]];
+  for (const [name, call] of endpoints) {
+    await test(`폴백(${name}): 분수 질문은 중립 문장을 받고, 주간 주제 문구(앱은 · 추천)가 섞이지 않는다`, async () => {
+      const u = await newUser('neu');
+      const r = await call(u.token, '1/2 + 1/3 은 어떻게 해?');
+      assert(r && r.reply, `응답이 없다: ${JSON.stringify(r)}`);
+      assert(r.reply === NEUTRAL, `중립 문장이 아니다: ${r.reply}`);
+      assert(!r.reply.includes('앱은') && !r.reply.includes('추천'), `주간 주제 문구가 섞였다: ${r.reply}`);
+    });
+    await test(`폴백(${name}): 바로 설명 요청도 중립 문장이다(앱은 · 추천 없음)`, async () => {
+      const u = await newUser('neud');
+      const r = await call(u.token, '1/2 + 1/3 설명해 줘', 'direct');
+      assert(r && r.reply === NEUTRAL, `중립 문장이 아니다: ${r && r.reply}`);
+      assert(!r.reply.includes('앱은') && !r.reply.includes('추천'), `주간 주제 문구가 섞였다: ${r.reply}`);
+    });
+    await test(`L2(${name}): 말풍선은 질문 «이걸 네 생활에서 본 적 있어?» 로 끝나고, 단계는 2 이다`, async () => {
+      const u = await newUser('l2q');
+      await call(u.token, '분모가 헷갈려');                  // L1
+      const r = await call(u.token, '힌트 한 단계 더 주세요'); // L2
+      assert(r && r.hintLevel === 2, `L2 단계가 아니다: ${r && r.hintLevel}`);
+      assert(r.reply.endsWith('이걸 네 생활에서 본 적 있어?'), `질문이 잘렸다: ${r.reply}`);
+      assert(r.reply.includes('피자를 2조각과 3조각'), `L2 문장이 아니다: ${r.reply}`);
+    });
+  }
 }

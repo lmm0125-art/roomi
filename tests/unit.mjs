@@ -395,8 +395,8 @@ await test('탑: 같은 입력이면 같은 덱(GET/POST 가 같은 문장을 �
 
 // ---------- 6. 버전 일관성 ----------
 // 현재 릴리스 minor. 버전을 올릴 때 package.json · index.html · HANDOFF.md 와 함께 이 값도 올린다.
-const CURRENT_MINOR = '1.90';
-await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.90)를 가리키고 서로 같다', async () => {
+const CURRENT_MINOR = '1.91';
+await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.91)를 가리키고 서로 같다', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const hand = fs.readFileSync(path.join(ROOT, 'HANDOFF.md'), 'utf8');
@@ -599,13 +599,16 @@ await test('showcase: 카드·템플릿 원문이 서버 소스에 글자 그대
 await test('showcase: 규칙 문장(L1·L2·L3)은 서버 출력 형식과 글자 그대로 같다', async () => {
   // 서버 출력 규칙: L1 = «같이 생각해 보자. » + hint_l1 · L3 = hint_l3 + « 지금 해 볼래?»
   // L2 = analogy + hint_l2 를 2문장으로 줄인 것(learn 응답 제한)
-  const limit2 = (t) => (t.match(/[^.!?…]+[.!?…]?/g) || [t]).slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
   const l1 = SHOW_STEPS.find(st => st.lvl === 1 && st.src === 'rule');
   const l2 = SHOW_STEPS.find(st => st.lvl === 2 && st.src === 'rule');
-  const l3 = SHOW_STEPS.find(st => st.lvl === 3 && st.src === 'rule' && st.bot && !st.draft);
+  const l3 = SHOW_STEPS.find(st => st.lvl === 3 && st.src === 'rule' && st.bot);
   assert.equal(l1.bot, '같이 생각해 보자. ' + FRAC_CARD.hint_l1);
-  assert.equal(l2.bot, limit2(FRAC_CARD.analogy + ' ' + FRAC_CARD.hint_l2));
+  // L2 = 비유 + 힌트의 첫 문장을 한 문장으로 묶고, 질문 «이걸 네 생활에서 본 적 있어?» 로 끝난다(서버 l2BridgeLine)
+  const firstH2 = FRAC_CARD.hint_l2.match(/^[^.!?…]+[.!?…]?/)[0].trim();
+  assert.equal(l2.bot, `${FRAC_CARD.analogy} ${firstH2} 이걸 네 생활에서 본 적 있어?`);
+  assert.ok(l2.bot.endsWith('이걸 네 생활에서 본 적 있어?'), 'L2 가 질문으로 끝나지 않는다');
   assert.ok(l2.bot.length <= 90, 'L2 문장이 90자를 넘는다');
+  assert.ok(SERVER_SRC.includes('function l2BridgeLine(card)'), '서버에 L2 다리 문장 함수가 없다');
   assert.equal(l3.bot, FRAC_CARD.hint_l3 + ' 지금 해 볼래?');
 });
 
@@ -623,6 +626,16 @@ await test('showcase: 내 말로 설명 두 답은 checkTeachBack 계산값과 �
     assert.equal(verdict.verdict.source, v.source, `${seg}: source 가 다르다`);
     assert.equal(verdict.verdict.hits, v.hits, `${seg}: hits 가 다르다`);
   }
+});
+
+await test('showcase: 정답 유출(A8)은 초안 → 서버 최종 문장(카드 hint_l3)으로 바뀌고, 보류 세그먼트가 없다', async () => {
+  const leak = SHOW_STEPS.find(st => st.leak);
+  assert.ok(leak, 'A8 누설 단계가 없다');
+  assert.ok(leak.leak.draft.includes('정답은'), '초안에 «정답은» 이 없다');
+  assert.equal(leak.leak.final, FRAC_CARD.hint_l3, '최종 문장이 카드 hint_l3 와 다르다');
+  assert.ok(SERVER_SRC.includes("'정답 대신 힌트를 줄게. 먼저 스스로 한 단계만 해 볼까?'") && SERVER_SRC.includes('relevantCard.hint_l3'),
+    '서버 누설 치환 규칙이 바뀌었다');
+  assert.equal(SHOW.SCRIPT.filter(s => s.pending).length, 0, '보류 세그먼트가 남아 있다');
 });
 
 await test('showcase: 막힘 유형 정규식은 서버와 같고, 대본의 입력을 올바르게 분류한다', async () => {
