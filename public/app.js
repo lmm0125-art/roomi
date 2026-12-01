@@ -5670,6 +5670,9 @@ function chatAddLive(role, hint){
     },
     end(full){
       d.classList.remove('streaming');
+      // ★ 2026-12-01 버그 수정: 서버 done.reply 가 최종 텍스트다(정답 누설 필터가 바꾼 문장 포함).
+      //   예전엔 TTS 콜백만 바꾸고 말풍선은 이미 흘러나온 초안을 그대로 남겨 뒀다.
+      if(full && span.textContent !== full) span.textContent = full;
       const sp = d.querySelector('.msg-speak');
       if(sp && full) sp.onclick = ()=>speak(full);
     }

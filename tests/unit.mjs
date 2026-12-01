@@ -644,6 +644,18 @@ await test('showcase: 막힘 유형 정규식은 서버와 같고, 대본의 입
   assert.ok(checked >= 6, `검사한 막힘 유형 표시가 너무 적다: ${checked}`);
 });
 
+// ---------- 스트리밍 누설 차단: done.reply 를 말풍선에 반영 ----------
+await test('쇼케이스: chatAddLive.end() 는 done.reply 로 말풍선 텍스트를 교체한다', async () => {
+  const src = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  const m = src.match(/function chatAddLive\([\s\S]*?\n\}/);
+  assert.ok(m, 'chatAddLive 함수를 찾지 못함');
+  const body = m[0];
+  assert.match(body, /span\.textContent\s*!==\s*full/,
+    'end(full) 가 현재 텍스트와 다를 때 교체해야 한다(정답 누설 차단)');
+  assert.match(body, /span\.textContent\s*=\s*full/,
+    'end(full) 가 done.reply 를 최종 텍스트로 반영해야 한다');
+});
+
 // ---------- 결과 ----------
 const failed = results.filter(r => !r.ok);
 console.log(`\n단위 테스트: ${results.length - failed.length} PASS / ${failed.length} FAIL`);
