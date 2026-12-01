@@ -2811,3 +2811,19 @@ body.focus-live #chat-fab{z-index:105}
 /* 아이콘 정렬 (v1.89): 제목 앞 uiIcon */
 h2 i[data-icon],h3 i[data-icon],b i[data-icon]{font-style:normal;display:inline-block;vertical-align:middle}
 h2 i[data-icon] svg,h3 i[data-icon] svg,b i[data-icon] svg{vertical-align:-3px;margin-right:4px}
+
+/* ★ 2026-12-01 대화 쇼케이스 — 대본 재생 표시(모델 호출 없이 실제 말풍선 사이에 끼는 설명 줄) */
+.link-btn{display:block;margin:8px auto 0;background:none;border:0;color:var(--primary);font-size:13px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:6px 8px}
+.msg-caption{align-self:center;max-width:94%;text-align:center;font-size:11.5px;font-weight:700;color:#4a5b78;background:#eef3fb;border:1px dashed #c6d5ec;border-radius:999px;padding:5px 12px;line-height:1.45;margin:6px 0 2px}
+.msg-caption .cap-tag{display:block;font-weight:600;font-size:10.5px;color:var(--muted);margin-top:1px}
+.msg-caption.mini{font-size:10.5px;padding:3px 10px;background:#fff;border-style:solid;border-color:#dfe7f3}
+.msg-caption.draft{text-decoration:line-through;color:#8d8d9b;background:#f4f4f6;border-color:#d9d9e0}
+.chat-showcase-bar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;padding:5px 10px;margin:0 10px 4px;border-radius:12px;background:linear-gradient(90deg,#eef4ff,#f6f2ff);border:1px solid #d9e4f7;font-size:11.5px;color:var(--ink-2)}
+.chat-showcase-bar .cs-name{font-weight:800;color:var(--primary);white-space:nowrap}
+.chat-showcase-bar .cs-note{flex:1 1 auto;min-width:0;font-size:10px;color:var(--muted)}
+.chat-showcase-bar .cs-tools{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+.cs-ctl{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.cs-ctl:hover{border-color:#cfdcef;color:var(--ink)}
+.cs-ctl.cs-close{color:#9b3a3a}
+.cs-end{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:10px 0;padding:12px;border-radius:14px;background:#fff;border:1px solid #cfe0f5;font-size:12.5px;color:var(--ink-2)}
+.cs-end button{margin-top:2px}

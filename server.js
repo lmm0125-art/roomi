@@ -6871,13 +6871,30 @@ ${c.memText}
   // 스트리밍에서는 이미 보낸 글을 되돌릴 수 없으므로, 저장·요약용 텍스트만 다듬는다.
   //   (안전 필터 길이 상한은 채팅 파이프라인 공통 600)
   let reply = sanitizeLine(String(full || '').trim(), 600, 600);
+  let fellBack = false;
   if(!reply){
-    reply = mode === 'learn'
-      ? ((c.cards[0] && c.cards[0].hint_l1) || L1_FALLBACK_LINE)   // ★ v1.70 ③c: 폴백도 «두 가지 선택지» 예시로 통일
-      : '지금은 생각이 잠깐 멈췄어. 다시 말해 줄래?';
-    if(!full) send({ type:'delta', text: reply });
+    fellBack = true;
+    // ★ 2026-12-01 버그 수정: 스트리밍 규칙 폴백도 단계별 문장을 쓴다(L2 비유 · L3 다음 한 단계).
+    //   예전에는 모든 단계가 hint_l1 을 써서, 배지는 L2/L3 인데 말풍선에는 L1 문장이 나왔다.
+    //   비스트리밍 /api/chat 의 단계별 규칙 문장과 같은 규칙을 쓴다. 직접 설명(direct)은 기존처럼 L1 문장.
+    const card0 = c.cards[0] || {};
+    const lv = c.direct ? 1 : Math.max(1, Math.min(3, Number(c.wantLevel) || 1));
+    const ana = String(card0.analogy || '').trim();
+    const h2 = String(card0.hint_l2 || '').trim();
+    const h3 = String(card0.hint_l3 || '').trim();
+    if(mode === 'learn' && lv >= 3 && h3){
+      reply = `${h3} 지금 해 볼래?`;
+    } else if(mode === 'learn' && lv === 2 && (ana || h2)){
+      reply = `${ana ? ana + ' ' : ''}${h2 ? h2 + ' ' : ''}이걸 네 생활에서 본 적 있어?`.trim();
+    } else {
+      reply = mode === 'learn'
+        ? (card0.hint_l1 || L1_FALLBACK_LINE)   // ★ v1.70 ③c: 폴백도 «두 가지 선택지» 예시로 통일
+        : '지금은 생각이 잠깐 멈췄어. 다시 말해 줄래?';
+    }
   }
   if(mode === 'learn') reply = limitSentences(reply, 2, 90);
+  // ★ 2026-12-01: 폴백 문장은 길이 제한을 거친 뒤 보낸다 — 말풍선과 done.reply 가 같은 문장이 되도록.
+  if(fellBack && !full) send({ type:'delta', text: reply });
 
   // ★ 정답 누설 차단 — 비스트리밍 /api/chat 과 같은 규칙. 스트리밍은 이미 보낸 delta 를
   //   되돌릴 수 없으므로, done 이벤트의 reply 로 «힌트 치환 텍스트» 를 내려

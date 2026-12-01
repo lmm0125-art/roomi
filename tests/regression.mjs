@@ -782,7 +782,7 @@ async function expedition() {
   try {
     await waitReady();
     console.log(`RooMi 회귀 테스트 · 서버 ${BASE} · DB ${DB_FILE}`);
-    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition(); await convention();
+    await bug1(); await bug2(); await bug3(); await bug4(); await bug5(); await extras(); await lighthouse(); await minigames(); await presenterTools(); await security(); await durability(); await towerVisual(); await expedition(); await convention(); await fallbackLevels();
   } catch (e) {
     console.log('\n[실행 오류] ' + e.message);
     code = 1;
@@ -812,5 +812,31 @@ async function convention() {
     const r = await api('/api/shop/buy', { method: 'POST', token: u.token, body: { itemId: 987654 } });
     assert(r.status === 400, `400 이 아니다: ${r.status}`);
     assert(r.data && r.data.reason === 'bad_item', `reason: ${r.data && r.data.reason}`);
+  });
+}
+
+// ─── 2026-12-01: 스트리밍 규칙 폴백은 단계별 문장을 쓴다(L2·L3 말풍선에 L1 문장이 나오지 않는다) ───
+async function fallbackLevels() {
+  await test('폴백: 스트리밍 규칙 답은 L2 비유 · L3 다음 한 단계 문장을 쓴다(L1 문장 금지)', async () => {
+    const u = await newUser('fbl');
+    // 스트리밍 한 턴을 받아 done 이벤트를 돌려준다(서버는 ROOMI_TEST_NO_LLM=1 → 규칙 폴백)
+    const stream = async (message) => {
+      const res = await fetch(BASE + '/api/chat/stream', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Token': u.token },
+        body: JSON.stringify({ mode: 'learn', message, style: 'auto' }) });
+      const text = await res.text();
+      return text.split('\n\n').map(s => s.trim()).filter(s => s.startsWith('data:'))
+        .map(s => { try { return JSON.parse(s.slice(5).trim()); } catch { return null; } })
+        .find(j => j && j.type === 'done') || null;
+    };
+    const l1 = await stream('분모가 헷갈려');
+    const l2 = await stream('힌트 한 단계 더 주세요');
+    const l3 = await stream('힌트 한 단계 더 주세요');
+    assert(l1 && l1.hintLevel === 1 && l1.reply.includes('1/2 와 1/3'), `L1: ${JSON.stringify(l1 && { h: l1.hintLevel, r: l1.reply })}`);
+    assert(l2 && l2.hintLevel === 2, `L2 단계가 아니다: ${l2 && l2.hintLevel}`);
+    assert(l2.reply.includes('피자를 2조각과 3조각'), `L2 문장이 아니다: ${l2.reply}`);
+    assert(!l2.reply.includes('1/2 와 1/3'), 'L2 말풍선에 L1 문장이 나왔다');
+    assert(l3 && l3.hintLevel === 3, `L3 단계가 아니다: ${l3 && l3.hintLevel}`);
+    assert(l3.reply.startsWith('1/2 를 6조각 크기로') && l3.reply.endsWith('지금 해 볼래?'), `L3 문장이 아니다: ${l3.reply}`);
   });
 }

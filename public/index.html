@@ -7,7 +7,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="style.css?v=20261201a">
+<link rel="stylesheet" href="style.css?v=20261202a">
 </head>
 <body>
 
@@ -42,7 +42,7 @@
     <div class="brand">
       <div class="brand-mark"><svg viewBox="0 0 48 48"><use href="#roomi-logo"/></svg></div>
       <!-- ★ 2026-11-21 (v1.74): 버전 표기 갱신 — 논리/편의 빅 배치(설정 화면 · 탭바 · 삼막 인도) -->
-      <div class="brand-text"><b>Roo<span>Mi</span><em class="ver">v1.89</em></b><span>루미 · AI 학습 파트너</span></div>
+      <div class="brand-text"><b>Roo<span>Mi</span><em class="ver">v1.90</em></b><span>루미 · AI 학습 파트너</span></div>
     </div>
 
     <nav class="side-nav">
@@ -149,6 +149,8 @@
             <button id="btn-demo" class="btn ghost big demo-btn">🎬 데모 계정으로 바로 보기</button>
             <!-- ★ 발표용: scripts/demo.sh 와 같은 순서(계정 → 등불 → 설명 2번 → 보호자 대시보드 → PIN)를 화면에서 실행한다 -->
             <button id="btn-demo-tour" class="btn primary big demo-btn">▶ 발표용 자동 시연 (전체 흐름)</button>
+            <!-- ★ 2026-12-01 대화 쇼케이스: 로그인 없이, 대화 기능(힌트 3단계 등)을 대본으로 보여 준다(모델 호출 0) -->
+            <button id="btn-chat-showcase" class="link-btn" type="button">💬 대화 기능만 1분 쇼케이스 보기 (로그인 없이)</button>
             <!-- ★ 2026-11-21 (v1.74) C6: 다른 기기에서 이어하기 — PIN 로그인 + 기기 이전 코드(계약 E2/E4) -->
             <button id="btn-continue" class="btn ghost big demo-btn">🔑 이어서 하기 (PIN · 기기 이전 코드)</button>
             <div id="continue-row" class="continue-row hidden">
@@ -786,6 +788,7 @@
       <div class="chat-head-text"><b>루미</b><span>같이 생각하는 AI 친구</span></div>
       <span id="chat-und" class="chat-und">이해도 0</span>
       <button id="chat-present" class="chat-pres" aria-pressed="false" title="발표 보기: 루미가 왜 그렇게 답했는지 함께 보여 줘요">발표 보기</button>
+      <button id="chat-showcase" class="chat-pres chat-show" type="button" title="LLM 대화 기능 쇼케이스: 모델을 부르지 않고 대화 기능을 차례로 보여 줘요" aria-label="LLM 대화 기능 쇼케이스">🎬</button>
       <button id="chat-memory" class="chat-mem" title="루미의 기억" aria-label="루미의 기억">🧠</button>
       <button id="chat-close" class="chat-x" title="닫기" aria-label="닫기">✕</button>
     </div>
@@ -1463,13 +1466,14 @@
     </div>
   </div>
 </div>
-<script src="app.js?v=20261201a"></script>
-<script src="minigames.js?v=20261201a"></script>
-<script src="expedition.js?v=20261201a"></script>
-<script src="present.js?v=20261201a"></script>
+<script src="app.js?v=20261202a"></script>
+<script src="chat-showcase.js?v=20261202a"></script>
+<script src="minigames.js?v=20261202a"></script>
+<script src="expedition.js?v=20261202a"></script>
+<script src="present.js?v=20261202a"></script>
 <!-- ★ 2026-11-21 (v1.74) C8: world.js 캐시도 함께 bump(index.html 담당) — world.js 본체는 월드 담당이 고친다 -->
-<script src="world.js?v=20261201a"></script>
-<script src="island.js?v=20261201a"></script>
+<script src="world.js?v=20261202a"></script>
+<script src="island.js?v=20261202a"></script>
 </body>
 </html>
 

@@ -4624,9 +4624,14 @@ const DEMO_TOUR_NICK = '데모_루미';
 const DEMO_BOOT_NICK = '발표자_준비';   // 시드를 부르기 위한 준비 계정(데모 이름은 서버 시드만 만든다)
 const DEMO_TOUR_PIN = '1357';
 $('#btn-demo-tour').addEventListener('click', runDemoTour);
+// ★ 2026-12-01 대화 쇼케이스: 채팅 머리의 🎬 와 로그인 전 링크가 같은 재생기를 연다(모델 호출 0, 대본 재생).
+$('#chat-showcase')?.addEventListener('click', ()=>{ if(window.ChatShowcase) ChatShowcase.start({ guest: !state.user }); });
+$('#btn-chat-showcase')?.addEventListener('click', ()=>{ if(window.ChatShowcase) ChatShowcase.start({ guest: true }); });
 $('#demo-tour-close').addEventListener('click', ()=> $('#demo-tour').classList.add('hidden'));
 
 async function runDemoTour(){
+  // ★ 2026-12-01 쇼케이스: 발표용 자동 시연이 시작되면 쇼케이스 재생을 멈춘다(둘이 동시에 돌지 않게).
+  if(window.ChatShowcase) ChatShowcase.stop('tour');
   const panel = $('#demo-tour'), list = $('#demo-tour-steps'), enterBtn = $('#demo-tour-enter'), btn = $('#btn-demo-tour');
   const reportBtn = $('#demo-tour-report');
   const learnBtn = $('#demo-tour-learn');
@@ -5515,6 +5520,8 @@ async function chatOpen(){
   setRobotMode('focus');   // ★ v1.60: focus 동안 로봇이 스스로 아이 곁으로 걸어와 기울어진다
 }
 function chatClose(){
+  // ★ 2026-12-01 쇼케이스: 창을 닫으면 재생을 먼저 멈춘다(쇼케이스 스크립트가 없으면 아무 일도 없다).
+  if(window.ChatShowcase) ChatShowcase.stop('close');
   // ★ v1.51: 창을 닫으면 읽어주기와 «말 끊기» 감시도 함께 멈춘다(마이크가 남아 있지 않게).
   try{ window.speechSynthesis.cancel(); }catch(e){}
   stopBargeIn();
@@ -5535,7 +5542,8 @@ function chatModeSet(mode){
   // ★ v1.61: «같이 공부» 모드에서만 학습 시간을 잰다.
   const panel = $('#chat-panel');
   const open = panel && !panel.classList.contains('hidden');
-  if(open && mode === 'learn') startStudyTimer(); else stopStudyTimer();
+  // ★ 2026-12-01 쇼케이스 재생 중에는 학습 시간을 재지 않는다(가짜 대화가 공부 시간으로 기록되지 않게).
+  if(open && mode === 'learn' && !state.showcase) startStudyTimer(); else stopStudyTimer();
   $$('.chat-modes .chip').forEach(b=>b.classList.toggle('on', b.dataset.mode===mode));
   // ★ v1.80: «답하는 방식» 은 같이 공부 모드에서만 의미가 있다.
   $('#chat-style')?.classList.toggle('hidden', mode !== 'learn');
@@ -5716,6 +5724,58 @@ async function chatStreamRequest(body, onDelta){
     if(timer) clearTimeout(timer);
   }
 }
+// ★ 2026-12-01 쇼케이스 공용 빌더: 힌트 단계 메타(.msg-meta)를 container 에 그린다.
+//   실제 대화(chatStreamOnce)와 쇼케이스(chat-showcase.js)가 같은 DOM 을 만들도록 한 곳에 둔다.
+//   opts.inert === true 이면 버튼을 눌러도 서버로 보내지 않고 안내만 띄운다(쇼케이스 전용).
+function renderHintMeta(container, lvl, r, opts){
+  const meta = document.createElement('div'); meta.className = 'msg-meta';
+  const badge = document.createElement('span'); badge.className = 'hint-badge';
+  // ★ 2026-11-20 (v1.72): 단계 표시를 «텍스트 + 3칸 등» 으로 — L1 은 1칸, L2 는 2칸, L3 은 모두 on.
+  //   라벨 문구는 그대로 유지한다(서버·UI 어디서도 문구를 파싱하지 않지만, 아이에겐 익숙한 말).
+  const lvlLabel = lvl === 1 ? 'L1 · 되묻기' : lvl === 2 ? 'L2 · 비유' : 'L3 · 다음 단계';
+  badge.innerHTML = esc(lvlLabel) +
+    `<i class="hb-dot${lvl >= 1 ? ' on' : ''}"></i><i class="hb-dot${lvl >= 2 ? ' on' : ''}"></i><i class="hb-dot${lvl >= 3 ? ' on' : ''}"></i>`;
+  meta.appendChild(badge);
+  if(lvl < 3){
+    const more = document.createElement('button'); more.className = 'msg-more'; more.textContent = '힌트 한 단계 더';
+    // ★ 서버 화이트리스트 의존: 이 고정 문구의 «한 단계 더» 를 보면 서버가
+    //   힌트 단계를 바로 올려준다(모르겠/몰라 키워드만으로는 한 번에 안 올라감).
+    //   → 버튼 문구를 바꿀 때 «한 단계 더» 를 반드시 포함시킬 것!
+    more.onclick = ()=>{ const i=$('#chat-text'); if(i) i.value='힌트 한 단계 더 주세요'; sendChat(false); };
+    meta.appendChild(more);
+  }
+  // 개념명이 비어도(카드 미매칭) 버튼은 보여 준다 — 화면이 «방금 배운 것» 으로 부른다.
+  if(lvl >= 2 && r.explain){
+    // ★ 2026-11-28 B9: L2 에서는 부드러운 문구로 먼저 설명을 권한다(다 몰라도 되는 자리).
+    const ex = document.createElement('button'); ex.className = 'msg-more explain';
+    ex.textContent = lvl >= 3 ? '내 말로 설명하기' : '지금 이해한 만큼 말해 보기';
+    ex.title = lvl >= 3 ? '' : '아직 다 몰라도 괜찮아요. 아는 만큼만 말해 줘요';
+    ex.onclick = ()=>startExplain(r.explain);
+    meta.appendChild(ex);
+    // ★ 2026-11-20 (v1.70): «루미가 틀려볼게» — 루미가 일부러 틀린 말을 하고 아이가 찾아내는 도전 놀이.
+    //   «내 말로 설명하기» 옆에 나란히 놓는다. 설명할 개념(r.explain)이 있을 때만 —
+    //   도전 카드의 재료가 될 «방금 배운 개념» 이 필요하기 때문.
+    const tc = document.createElement('button'); tc.className = 'msg-more'; tc.textContent = '루미가 틀려볼게';
+    tc.onclick = ()=>openTeachChallenge();
+    if(lvl >= 3) meta.appendChild(tc);
+  }
+  const quiz = document.createElement('button'); quiz.className = 'msg-more'; quiz.textContent = '문제로 확인';
+  quiz.onclick = ()=>openPuzzle();
+  meta.appendChild(quiz);
+  container.appendChild(meta);
+  if(opts && opts.inert){
+    meta.querySelectorAll('.msg-more').forEach(b => { b.onclick = () => toast('쇼케이스에서는 눌러도 보내지 않아요'); });
+  }
+  return meta;
+}
+// ★ 2026-12-01: 루미의 판단 한 줄(.msg-judge). 발표 보기 여부 확인은 호출부가 맡는다.
+function renderJudgeLine(container, lvl, r){
+  const jl = document.createElement('div'); jl.className = 'msg-judge';
+  jl.textContent = judgeText(lvl, r);
+  container.appendChild(jl);
+  return jl;
+}
+
 // 반환: 'ok' | 'partial' | 'fail' — fail 은 «재전송 없이» 안내 문구만 보여준다(sendChat 참조).
 async function chatStreamOnce(text, solved){
   let live = null, partial = '';
@@ -5743,47 +5803,11 @@ async function chatStreamOnce(text, solved){
     speak(r.reply, ()=>{ if(state.voiceChat && !state.chatBusy) startMic(true); });
   }
   if(state.chatMode === 'learn' && lvl){
-    const meta = document.createElement('div'); meta.className = 'msg-meta';
-    const badge = document.createElement('span'); badge.className = 'hint-badge';
-    // ★ 2026-11-20 (v1.72): 단계 표시를 «텍스트 + 3칸 등» 으로 — L1 은 1칸, L2 는 2칸, L3 은 모두 on.
-    //   라벨 문구는 그대로 유지한다(서버·UI 어디서도 문구를 파싱하지 않지만, 아이에겐 익숙한 말).
-    const lvlLabel = lvl === 1 ? 'L1 · 되묻기' : lvl === 2 ? 'L2 · 비유' : 'L3 · 다음 단계';
-    badge.innerHTML = esc(lvlLabel) +
-      `<i class="hb-dot${lvl >= 1 ? ' on' : ''}"></i><i class="hb-dot${lvl >= 2 ? ' on' : ''}"></i><i class="hb-dot${lvl >= 3 ? ' on' : ''}"></i>`;
-    meta.appendChild(badge);
-    if(lvl < 3){
-      const more = document.createElement('button'); more.className = 'msg-more'; more.textContent = '힌트 한 단계 더';
-      // ★ 서버 화이트리스트 의존: 이 고정 문구의 «한 단계 더» 를 보면 서버가
-      //   힌트 단계를 바로 올려준다(모르겠/몰라 키워드만으로는 한 번에 안 올라감).
-      //   → 버튼 문구를 바꿀 때 «한 단계 더» 를 반드시 포함시킬 것!
-      more.onclick = ()=>{ const i=$('#chat-text'); if(i) i.value='힌트 한 단계 더 주세요'; sendChat(false); };
-      meta.appendChild(more);
-    }
-    // 개념명이 비어도(카드 미매칭) 버튼은 보여 준다 — 화면이 «방금 배운 것» 으로 부른다.
-    if(lvl >= 2 && r.explain){
-      // ★ 2026-11-28 B9: L2 에서는 부드러운 문구로 먼저 설명을 권한다(다 몰라도 되는 자리).
-      const ex = document.createElement('button'); ex.className = 'msg-more explain';
-      ex.textContent = lvl >= 3 ? '내 말로 설명하기' : '지금 이해한 만큼 말해 보기';
-      ex.title = lvl >= 3 ? '' : '아직 다 몰라도 괜찮아요. 아는 만큼만 말해 줘요';
-      ex.onclick = ()=>startExplain(r.explain);
-      meta.appendChild(ex);
-      // ★ 2026-11-20 (v1.70): «루미가 틀려볼게» — 루미가 일부러 틀린 말을 하고 아이가 찾아내는 도전 놀이.
-      //   «내 말로 설명하기» 옆에 나란히 놓는다. 설명할 개념(r.explain)이 있을 때만 —
-      //   도전 카드의 재료가 될 «방금 배운 개념» 이 필요하기 때문.
-      const tc = document.createElement('button'); tc.className = 'msg-more'; tc.textContent = '루미가 틀려볼게';
-      tc.onclick = ()=>openTeachChallenge();
-      if(lvl >= 3) meta.appendChild(tc);
-    }
-    const quiz = document.createElement('button'); quiz.className = 'msg-more'; quiz.textContent = '문제로 확인';
-    quiz.onclick = ()=>openPuzzle();
-    meta.appendChild(quiz);
-    (live ? live.el : $('#chat-log')).appendChild(meta);
+    renderHintMeta(live ? live.el : $('#chat-log'), lvl, r);
   }
   // ★ 2026-11-28 발표 보기: 루미가 왜 이렇게 답했는지 한 줄로 붙인다(아이 화면에는 나오지 않는다).
   if(state.chatMode === 'learn' && presenterOn()){
-    const jl = document.createElement('div'); jl.className = 'msg-judge';
-    jl.textContent = judgeText(lvl, r);
-    (live ? live.el : $('#chat-log')).appendChild(jl);
+    renderJudgeLine(live ? live.el : $('#chat-log'), lvl, r);
   }
   if(r.solved) setRobotMode('cheer');   // ★ v1.58: 스스로 해결한 순간 로봇이 같이 기뻐한다
   if(r.wrapUp) chatAdd('assistant', '⏳ ' + r.wrapUp, true);

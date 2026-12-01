@@ -395,8 +395,8 @@ await test('탑: 같은 입력이면 같은 덱(GET/POST 가 같은 문장을 �
 
 // ---------- 6. 버전 일관성 ----------
 // 현재 릴리스 minor. 버전을 올릴 때 package.json · index.html · HANDOFF.md 와 함께 이 값도 올린다.
-const CURRENT_MINOR = '1.89';
-await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.89)를 가리키고 서로 같다', async () => {
+const CURRENT_MINOR = '1.90';
+await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.90)를 가리키고 서로 같다', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const hand = fs.readFileSync(path.join(ROOT, 'HANDOFF.md'), 'utf8');
@@ -563,6 +563,85 @@ await test('원정: 콘텐츠는 주제 12개, 모든 주제에 틀린 주장 3�
     const t = EXD.TOPICS[k];
     assert.equal(t.wrong.length, 3, k); assert.equal(t.truth.length, 2, k); assert.ok(t.counter, k);
   }
+});
+
+// ---------- 11. 대화 쇼케이스 대본 (v1.90) — 대본 문장이 서버 코드와 어긋나지 않는지 본다 ----------
+const SHOW = (await import('../public/chat-showcase.js')).default;
+const SERVER_SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+// 서버 seed 의 «분수의 덧셈» 카드(글자 그대로 서버 소스에 있어야 한다, 아래 테스트에서 확인)
+const FRAC_CARD = {
+  topic: '분수의 덧셈', concept: '조각 크기(분모)를 같게 맞춘 뒤 조각 수(분자)를 더하는 계산',
+  analogy: '피자를 같은 크기로 다시 자른 뒤 조각 수를 세기', example: '1/2 + 1/3 = 3/6 + 2/6 = 5/6',
+  hint_l1: '1/2 와 1/3 — 조각 크기가 같을까, 다를까?',
+  hint_l2: '피자를 2조각과 3조각으로 자르면 크기가 달라. 같은 크기로 다시 잘라야 더할 수 있어.',
+  hint_l3: '1/2 를 6조각 크기로 다시 나타내 적어 보자.', tags: '분수,덧셈,분모',
+};
+const SHOW_STEPS = SHOW.SCRIPT.flatMap(s => s.steps.map(st => ({ seg: s.seg, ...st })));
+
+await test('showcase: 대본은 A1–A10 을 모두 덮고, 세그먼트 이름이 겹치지 않는다', async () => {
+  const tags = new Set(SHOW.SCRIPT.flatMap(s => s.tags || []));
+  for (let i = 1; i <= 10; i++) assert.ok(tags.has('A' + i), `A${i} 가 대본에 없다`);
+  const names = SHOW.SCRIPT.map(s => s.seg);
+  assert.equal(new Set(names).size, names.length, '세그먼트 이름이 겹친다');
+});
+
+await test('showcase: 카드·템플릿 원문이 서버 소스에 글자 그대로 있다(드리프트 감지)', async () => {
+  for (const [k, v] of Object.entries(FRAC_CARD)) {
+    if (k === 'topic' || k === 'example' || k === 'tags') continue;
+    assert.ok(SERVER_SRC.includes(v), `서버에 없는 카드 문장(${k}): ${v}`);
+  }
+  assert.ok(SERVER_SRC.includes('같이 생각해 보자. '), 'L1 접두사가 서버에 없다');
+  assert.ok(SERVER_SRC.includes(' 지금 해 볼래?'), 'L3 접미사가 서버에 없다');
+  assert.ok(SERVER_SRC.includes('어제 네가 가르쳐 준 «${concept}», 나 아직 기억해. 한 번 더 설명해 줄래?'), '기억 템플릿이 서버에 없다');
+  assert.ok(SERVER_SRC.includes(FRAC_CARD.concept) && SERVER_SRC.includes(FRAC_CARD.tags), '개념·태그가 서버 seed 와 다르다');
+});
+
+await test('showcase: 규칙 문장(L1·L2·L3)은 서버 출력 형식과 글자 그대로 같다', async () => {
+  // 서버 출력 규칙: L1 = «같이 생각해 보자. » + hint_l1 · L3 = hint_l3 + « 지금 해 볼래?»
+  // L2 = analogy + hint_l2 를 2문장으로 줄인 것(learn 응답 제한)
+  const limit2 = (t) => (t.match(/[^.!?…]+[.!?…]?/g) || [t]).slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
+  const l1 = SHOW_STEPS.find(st => st.lvl === 1 && st.src === 'rule');
+  const l2 = SHOW_STEPS.find(st => st.lvl === 2 && st.src === 'rule');
+  const l3 = SHOW_STEPS.find(st => st.lvl === 3 && st.src === 'rule' && st.bot && !st.draft);
+  assert.equal(l1.bot, '같이 생각해 보자. ' + FRAC_CARD.hint_l1);
+  assert.equal(l2.bot, limit2(FRAC_CARD.analogy + ' ' + FRAC_CARD.hint_l2));
+  assert.ok(l2.bot.length <= 90, 'L2 문장이 90자를 넘는다');
+  assert.equal(l3.bot, FRAC_CARD.hint_l3 + ' 지금 해 볼래?');
+});
+
+await test('showcase: 내 말로 설명 두 답은 checkTeachBack 계산값과 같다(판정도 같다)', async () => {
+  const cases = [['내 말로 설명 — 맞는 설명', '분모가 같으면 분자끼리 더하면 돼요'], ['내 말로 설명 — 틀린 설명', '분모가 클수록 더 큰 수야']];
+  for (const [seg, child] of cases) {
+    const steps = SHOW_STEPS.filter(st => st.seg === seg);
+    const user = steps.find(st => st.user);
+    const computed = steps.find(st => st.computed);
+    const verdict = steps.find(st => st.verdict);
+    assert.equal(user.user, child, `${seg}: 아이 입력이 다르다`);
+    const v = await R.checkTeachBack(child, '분수의 덧셈', FRAC_CARD, { aliases: CARD_ALIASES });
+    assert.equal(computed.bot, v.reply, `${seg}: 대본 문장 ≠ 계산값`);
+    assert.equal(verdict.verdict.ok, v.ok, `${seg}: ok 가 다르다`);
+    assert.equal(verdict.verdict.source, v.source, `${seg}: source 가 다르다`);
+    assert.equal(verdict.verdict.hits, v.hits, `${seg}: hits 가 다르다`);
+  }
+});
+
+await test('showcase: 막힘 유형 정규식은 서버와 같고, 대본의 입력을 올바르게 분류한다', async () => {
+  const READ = '(못\\s*읽|뭐라는|문제가\\s*뭔|이해가\\s*안|무슨\\s*말)';
+  const PROC = '(계산|더하|빼|곱하|나누|순서|다음에\\s*뭐)';
+  const CARE = '(대충|실수|깜빡|놓쳤)';
+  for (const src of [READ, PROC, CARE]) assert.ok(SERVER_SRC.includes(src), '서버 정규식과 다르다: ' + src);
+  const guess = (t) => (new RegExp(READ).test(t) ? 'reading' : new RegExp(PROC).test(t) ? 'procedure'
+    : new RegExp(CARE).test(t) ? 'careless' : 'concept');
+  let checked = 0;
+  for (let i = 0; i < SHOW_STEPS.length; i++) {
+    const st = SHOW_STEPS[i];
+    if (!st.stuck || !st.bot) continue;
+    const prev = SHOW_STEPS.slice(0, i).reverse().find(x => x.seg === st.seg && x.user);
+    assert.ok(prev, `${st.seg}: 앞 입력이 없다`);
+    assert.equal(guess(prev.user), st.stuck, `${st.seg}: «${prev.user}» 분류가 대본과 다르다`);
+    checked++;
+  }
+  assert.ok(checked >= 6, `검사한 막힘 유형 표시가 너무 적다: ${checked}`);
 });
 
 // ---------- 결과 ----------
