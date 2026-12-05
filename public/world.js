@@ -456,6 +456,9 @@
     hemi.intensity = 0.74;
     hemi.diffuse = new BABYLON.Color3(1, 0.99, 0.95);
     hemi.groundColor = new BABYLON.Color3(0.42, 0.5, 0.36);
+    // ★ v1.92 — 재질당 광원 4개 제한에서 태양·반구광이 항상 먼저 들어가고, 점광원은 거리 순으로 들어간다
+    //   (엔진 정렬은 renderPriority 내림차순 — 값이 클수록 먼저 셰이더에 들어간다)
+    hemi.renderPriority = 100;
 
     const sun = new BABYLON.DirectionalLight('wSun', new BABYLON.Vector3(0.42, -0.72, 0.55), scene);
     sun.intensity = 2.35;
@@ -463,6 +466,7 @@
     sun.position = new BABYLON.Vector3(-56, 78, -70);
     sun.autoCalcShadowZBounds = false;
     sun.shadowMinZ = 1; sun.shadowMaxZ = 150;
+    sun.renderPriority = 200;
 
     const sh = new BABYLON.ShadowGenerator(2048, sun);
     sh.usePercentageCloserFiltering = true;
@@ -1066,6 +1070,16 @@
     W.fxTier = t;
     const flags = FX_TIERS[t];
     Object.keys(flags).forEach((k) => { W.fx[k] = flags[k]; applyFeature(k, flags[k]); });
+    // ★ v1.92 — 렌더 해상도 상한. 엔진이 adaptToDeviceRatio 로 DPR 만큼 곱해 그리는데, 3배 화면에서는
+    //   픽셀 수가 9배가 되어 필레이트가 무너진다. 단계별로 «유효 DPR» 을 눌러 준다(화면은 조금 부드러워져도
+    //   프레임이 살아 있는 편이 낫다). high 는 2배까지 그대로.
+    try {
+      if (W.engine) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const cap = t === 'high' ? 2 : (t === 'mid' ? 1.5 : (t === 'low' ? 1.25 : 1));
+        W.engine.setHardwareScalingLevel(1 / Math.min(dpr, cap));
+      }
+    } catch (e) { /* 무시 */ }
   }
 
   // ★ v1.73 초기 단계 판정 — 터치 기기·작은 화면·고DPR 은 mid 에서 시작.
@@ -1106,6 +1120,9 @@
             map.renderList = W.__shadowListSave;
             W.__shadowListSave = null;
           }
+          // ★ v1.92 — 그림자 패스는 프레임당 수백 draw call 을 쓴다. mid 단계는 «두 프레임에 한 번» 만
+          //   그려서 절반으로 줄인다(한 프레임 지연은 눈에 띄지 않는다). high 는 매 프레임.
+          try { map.refreshRate = (W.fxTier === 'high') ? 1 : 2; } catch (e) { }
           break;
         }
         case 'ssao': {
@@ -4732,6 +4749,61 @@
     if (hint && n >= 3) hint.textContent = '🎉 마을 탐험 완료! 루미가 아주 기뻐해.';
   }
 
+  // ────────────────────────── v1.92 성능: 정적 소품 고정 ──────────────────────────
+  //  배치 래퍼(sp_*) 아래의 소품은 한 번 놓으면 움직이지 않는다. 그런데도 매 프레임 2,700여 메시의
+  //  월드 행렬을 다시 계산하고 있었다 → freezeWorldMatrix() 로 «고정» 한다.
+  //  제외: 풍차 날개(계속 회전), 로봇·별·보물상자·캠프·구름·새·부유 쇄석 등 애니메이션 대상.
+  //  나중에 새로 spawn 되는 소품은 이 패스를 거치지 않으므로 «최적화만 빠지고» 동작은 그대로다.
+  const STATIC_NAME_RE = /^(fiTuft|fiRockBody|fiFall|plazaSlab|plazaStone|wPath|signRivet|wShore|wRidge)/;
+  function freezeStaticProps(scene) {
+    let frozen = 0;
+    try {
+      const animated = new Set();
+      (W.windmills || []).forEach((n) => { if (n) animated.add(n); });
+      scene.meshes.forEach((m) => {
+        if (m.isWorldMatrixFrozen) return;
+        let ok = STATIC_NAME_RE.test(m.name || '');
+        if (!ok) {
+          // sp_ 로 시작하는 «배치 래퍼» 아래에 있고, 그 사이에 회전 대상이 없을 때만
+          let p = m.parent, hit = false;
+          while (p) {
+            if (animated.has(p)) return;
+            if (typeof p.name === 'string' && p.name.indexOf('sp_') === 0) { hit = true; break; }
+            p = p.parent;
+          }
+          ok = hit;
+        }
+        if (!ok) return;
+        m.computeWorldMatrix(true);
+        m.freezeWorldMatrix();
+        frozen++;
+      });
+    } catch (e) { /* 실패해도 세계는 그대로 돈다 */ }
+    return frozen;
+  }
+
+  // ────────────────────────── v1.92 성능: 가까운 점광원 우선 ──────────────────────────
+  //  Babylon 은 재질마다 maxSimultaneousLights(기본 4)개만 셰이더에 넣는다. 이 세계는 광원이 11개
+  //  (반구광 + 태양 + 점광원 9개)라서, 정렬에서 밀린 점광원 일부는 «계산만 하고 화면에는 전혀 기여하지
+  //  않는» 상태였다. 광원 수를 바꾸면 셰이더가 다시 컴파일되어 끊기므로, 대신 renderPriority 를
+  //  «플레이어와의 거리 순» 으로 매 0.5초 갱신해 가까운 점광원이 실제로 빛나게 한다(개수 불변 → 재컴파일 없음).
+  //  ★ 엔진 정렬은 renderPriority «내림차순» (값이 클수록 먼저) — 실측으로 확인했다.
+  //    그래서 태양(200) · 반구광(100) 을 가장 높게 두고, 점광원은 40 에서 내려가며 준다.
+  function prioritizePointLights() {
+    try {
+      if (!W.scene || !W.root) return;
+      const pts = W.scene.lights.filter((l) => l.getClassName && l.getClassName() === 'PointLight' && l.isEnabled());
+      if (pts.length < 2) return;
+      const px = W.root.position.x, pz = W.root.position.z;
+      const key = pts.map((l) => {
+        const d = Math.hypot(l.position.x - px, l.position.z - pz);
+        return { l, d };
+      }).sort((a, b) => a.d - b.d);
+      key.forEach((k, i) => { k.l.renderPriority = 40 - i; });
+      W.scene.sortLightsByPriority();
+    } catch (e) { /* 무시 */ }
+  }
+
   function update(dt) {
     if (!W.scene) return;
     W.t += dt;
@@ -4751,7 +4823,7 @@
     }
     // ★ v1.73 거리 3환 컬링 — 0.5s 간격(플레이어 6m/s × 0.5s = 3m < 히스테리시스 8m 갭)
     W.vegTimer += dt;
-    if (W.vegTimer >= 0.5) { W.vegTimer = 0; updateVegRings(); }
+    if (W.vegTimer >= 0.5) { W.vegTimer = 0; updateVegRings(); prioritizePointLights(); }
     // 물결 애니메이션 — W.fx.waterWave 가 꺼져 있으면 스크롤도 중단(정적 수면 회귀)
     if (W.fx.waterWave && W.waterBump) {
       W.waterBump.uOffset = (W.waterBump.uOffset + dt * 0.012) % 1;
@@ -5633,6 +5705,9 @@
       //   ① selection octree — scene.pick/pointer 판정용 가속 구조(활성 mesh 수 대폭 감소의 이득)
       //   ② FPS 프로브 활성화 — 여기부터가 «실제 플레이 프레임». 로딩 히치를 측정하지 않는다.
       try { scene.createOrUpdateSelectionOctree(); } catch (e) { }
+      // ★ v1.92 — 정적 소품 월드 행렬 고정 + 가까운 점광원 우선순위 1회 적용
+      try { freezeStaticProps(scene); } catch (e) { }
+      try { prioritizePointLights(); } catch (e) { }
       W.fxProbe.active = true;
     } catch (e) { console.warn('[world] rest build', e && e.message); }
   }

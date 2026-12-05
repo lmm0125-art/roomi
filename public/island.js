@@ -85,7 +85,7 @@
     sun: null, shadow: null, glow: null, motes: null,
     campFx: [], flag: null, fallback: null, debrisSpin: null, dotTex: null,
     seaTex: null, seaGlint: null, foamMat: null, terrain: null,
-    deco: [],
+    deco: [], clouds: [], grassTex: null,
   };
 
   function toast(msg) { if (typeof window.toast === 'function') window.toast(msg); }
@@ -129,9 +129,9 @@
     const dt = new B.DynamicTexture('isl_skyTex', { width: 4, height: 256 }, I.scene, false);
     const ctx = dt.getContext();
     const g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, '#5fa8e6');      // 천정(위)
-    g.addColorStop(0.45, '#a9d4f2');
-    g.addColorStop(0.52, '#dff0f7');   // 지평선
+    g.addColorStop(0, '#4a9be0');      // 천정(위)
+    g.addColorStop(0.42, '#8fc8ee');
+    g.addColorStop(0.52, '#c4e2f3');   // 지평선
     g.addColorStop(1, '#cfe4ec');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 4, 256);
@@ -150,6 +150,47 @@
     I.scene.fogStart = 60;
     I.scene.fogEnd = 150;
     I.scene.fogColor = new B.Color3(0.80, 0.90, 0.96);
+    buildClouds();
+  }
+
+  // 구름: 통통한 덩어리 몇 개를 합친 메시 1종을 createInstance 로 띄워 천천히 흘린다(저사양은 수를 줄인다).
+  //   하늘 구와 같은 재질 규칙(조명 끔 · 안개 끔 · emissive)으로 낮 하늘에 자연스럽게 녹인다.
+  function buildClouds() {
+    const B = window.BABYLON;
+    const rng = rngLocal(0xc10d);
+    const blobs = [];
+    const add = (x, y, z, d) => {
+      const s = B.MeshBuilder.CreateSphere('isl_cl', { diameter: d, segments: 6 }, I.scene);
+      s.position.set(x, y, z);
+      s.scaling.y = 0.62;
+      blobs.push(s);
+    };
+    add(0, 0, 0, 9); add(5.2, -0.4, 1.2, 7); add(-5.4, -0.5, -0.8, 7.4); add(2.2, 1.2, -2.0, 6); add(-2.4, 1.0, 2.2, 5.6);
+    const cloud = B.Mesh.MergeMeshes(blobs, true, true);
+    cloud.name = 'isl_cloud';
+    const cm = new B.StandardMaterial('isl_cloudMat', I.scene);
+    cm.disableLighting = true;
+    cm.emissiveColor = new B.Color3(1, 1, 1);
+    cm.diffuseColor = new B.Color3(0, 0, 0);
+    cm.specularColor = new B.Color3(0, 0, 0);
+    cm.alpha = 0.9;
+    cloud.material = cm;
+    cloud.isPickable = false;
+    cloud.applyFog = false;
+    cloud.isVisible = false;                             // 원본은 숨기고 복제본만 그린다
+    I.mats.cloud = cm;
+    I.clouds = [];
+    const N = LOW ? 6 : 12;
+    for (let i = 0; i < N; i++) {
+      const m = cloud.createInstance('isl_cloud_' + i);
+      const a = (i / N) * Math.PI * 2 + rng() * 0.5, r = 95 + rng() * 55;
+      m.position.set(Math.cos(a) * r, 16 + rng() * 20, Math.sin(a) * r);
+      m.rotation.y = rng() * Math.PI * 2;
+      m.scaling.setAll(1.0 + rng() * 1.3);
+      m.isPickable = false;
+      m.applyFog = false;
+      I.clouds.push({ mesh: m, sp: 0.5 + rng() * 0.7 });
+    }
   }
 
   // 조명: 따뜻한 주광 + 차가운 보조광. 그림자는 주광 하나에만 · 저사양은 끈다. 글로우는 지정한 메시만
@@ -204,6 +245,39 @@
     return c;
   }
 
+  // 잔디 결 텍스처: 흰 바탕에 밝고 어두운 얼룩 + 짧은 풀 결을 그린다. 정점 색(잔디·모래·흙) 위에 «곱해져»
+  // 평평하던 땅에 결이 생긴다. 이음매가 보이지 않게 가장자리를 넘는 그림은 주변 9칸에도 함께 그린다.
+  function grassDetailTex() {
+    const B = window.BABYLON;
+    const S = 256;
+    const t = new B.DynamicTexture('isl_grassDetail', { width: S, height: S }, I.scene, true);
+    const ctx = t.getContext();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, S, S);
+    const rng = rngLocal(0x6a55);
+    const wrap = (fn) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) fn(ox, oy); };
+    for (let i = 0; i < 90; i++) {                     // 큰 얼룩(밝은 곳 / 그늘진 곳)
+      const x = rng() * S, y = rng() * S, r = 10 + rng() * 26, dark = rng() < 0.5;
+      wrap((ox, oy) => {
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, dark ? 'rgba(110,140,104,0.20)' : 'rgba(255,255,224,0.20)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(x + ox, y + oy, r, 0, 6.283); ctx.fill();
+      });
+    }
+    for (let i = 0; i < 900; i++) {                    // 짧은 풀 결
+      const x = rng() * S, y = rng() * S, l = 3 + rng() * 5, a = -1.57 + (rng() - 0.5) * 0.9;
+      ctx.strokeStyle = rng() < 0.5 ? 'rgba(86,128,78,0.24)' : 'rgba(255,255,214,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+    }
+    t.update();
+    t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE;
+    I.grassTex = t;
+    return t;
+  }
+
   // 섬 지형: 링(ring) 격자 하나 = mesh 1개 · draw call 1개. 잔디 윗면은 y=0 으로 평평하다(플레이어가 뜨거나 가라앉지 않는다).
   // 메시 이름은 반드시 'island' — onPointer 의 땅 선택이 이 이름으로 찾는다.
   function buildTerrain(pos, edges) {
@@ -218,12 +292,13 @@
     rings.push({ r: (th) => rimR(th) + sandW(th), y: () => -0.38, kind: 'sand', t: 1 });
     rings.push({ r: (th) => rimR(th) + sandW(th) + 0.3, y: (th) => -1.1 + 0.25 * Math.sin(7 * th), kind: 'rock', t: 1 });
     rings.push({ r: (th) => rimR(th) + sandW(th) + 0.8, y: () => -2.6, kind: 'rock', t: 1 });
-    const P = [], C = [], IDX = [], W = SEG + 1;
+    const P = [], C = [], UV = [], IDX = [], W = SEG + 1;
     rings.forEach((ring) => {
       for (let i = 0; i <= SEG; i++) {              // 이음매를 위해 마지막 점을 한 번 더 둔다
         const th = (i / SEG) * Math.PI * 2, r = ring.r(th);
         const x = Math.cos(th) * r, z = Math.sin(th) * r;
         P.push(x, ring.y(th), z);
+        UV.push(x / 7, z / 7);                       // 평면 투영 — 결 텍스처가 7m 마다 한 번 반복된다
         const c = groundColor(ring, x, z, pos, edges);
         C.push(c[0], c[1], c[2], 1);
       }
@@ -242,11 +317,12 @@
       B.VertexData.ComputeNormals(P, IDX, N);
     }
     const vd = new B.VertexData();
-    vd.positions = P; vd.indices = IDX; vd.normals = N; vd.colors = C;
+    vd.positions = P; vd.indices = IDX; vd.normals = N; vd.colors = C; vd.uvs = UV;
     const island = new B.Mesh('island', I.scene);
     vd.applyToMesh(island);
     const gm = mat('ground', [1, 1, 1]);            // 색은 정점 색이 낸다
     gm.useVertexColors = true;
+    gm.diffuseTexture = grassDetailTex();           // 정점 색 × 결 텍스처
     island.material = gm;
     island.receiveShadows = true;
     island.freezeWorldMatrix();
@@ -267,6 +343,17 @@
     const dctx = diff.getContext(), gctx = glint.getContext();
     dctx.fillStyle = '#2f7fb8'; dctx.fillRect(0, 0, SZ, SZ);
     gctx.fillStyle = '#000'; gctx.fillRect(0, 0, SZ, SZ);
+    // 바탕에 큰 농담 얼룩을 깔아 «평평한 파랑» 이 되지 않게 한다(가장자리를 넘는 부분은 9칸에 함께)
+    for (let i = 0; i < 26; i++) {
+      const x = rng() * SZ, y = rng() * SZ, r = 26 + rng() * 46, deep = rng() < 0.55;
+      for (const ox of [-SZ, 0, SZ]) for (const oy of [-SZ, 0, SZ]) {
+        const g = dctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, deep ? 'rgba(18,70,128,0.26)' : 'rgba(96,178,220,0.22)');
+        g.addColorStop(1, 'rgba(47,127,184,0)');
+        dctx.fillStyle = g;
+        dctx.beginPath(); dctx.arc(x + ox, y + oy, r, 0, 6.283); dctx.fill();
+      }
+    }
     // 가장자리를 넘는 호는 주변 9칸에도 그려 이음매가 보이지 않게 한다
     const arcAt = (ctx, x, y, r, a0, a1, w, col) => {
       for (const ox of [-SZ, 0, SZ]) for (const oy of [-SZ, 0, SZ]) {
@@ -334,6 +421,43 @@
     foam.material = fm;
     foam.freezeWorldMatrix();
     I.foamMat = fm;
+
+    // 얕은 물: 해안에서 16m 까지 청록빛이 번지고 멀수록 깊은 바다색으로 사라진다(열대 섬 느낌)
+    const SH = [
+      { o: 0, c: [0.42, 0.90, 0.86], a: 0.62 },
+      { o: 5, c: [0.34, 0.80, 0.86], a: 0.38 },
+      { o: 16, c: [0.24, 0.62, 0.82], a: 0 },
+    ];
+    const SP = [], SC = [], SN = [], SI = [];
+    SH.forEach((rg) => {
+      for (let i = 0; i <= SEG; i++) {
+        const th = (i / SEG) * Math.PI * 2;
+        const r = rimR(th) + sandW(th) + rg.o;
+        SP.push(Math.cos(th) * r, -0.33, Math.sin(th) * r);
+        SC.push(rg.c[0], rg.c[1], rg.c[2], rg.a);
+        SN.push(0, 1, 0);
+      }
+    });
+    for (let k = 0; k < SH.length - 1; k++) {
+      for (let i = 0; i < SEG; i++) {
+        const a = k * FW + i, b = a + 1, c = a + FW, d = c + 1;
+        SI.push(a, c, b, b, c, d);
+      }
+    }
+    const sv = new B.VertexData();
+    sv.positions = SP; sv.indices = SI; sv.normals = SN; sv.colors = SC;
+    const shallow = new B.Mesh('isl_shallow', I.scene);
+    sv.applyToMesh(shallow);
+    shallow.hasVertexAlpha = true;
+    shallow.isPickable = false;
+    const shm = new B.StandardMaterial('isl_shallowMat', I.scene);
+    shm.diffuseColor = new B.Color3(1, 1, 1);
+    shm.emissiveColor = new B.Color3(0.18, 0.30, 0.30);
+    shm.specularColor = new B.Color3(0, 0, 0);
+    shm.useVertexColors = true;
+    shm.backFaceCulling = false;
+    shallow.material = shm;
+    shallow.freezeWorldMatrix();
   }
 
   // 길: 디딤돌을 노드 사이에 놓는다. 디딤돌은 thin instance 한 메시로 그린다(draw call 1개). 노드 기둥 근처는 건너뛴다.
@@ -468,6 +592,88 @@
       fl.material = mat('flower' + ci, col);
       thin(fl, flowers.filter((_, i) => i % FCOL.length === ci), 0);
     });
+
+    // 나무 2종(둥근 활엽수 · 야자나무): 정점 색으로 칠해 한 메시로 합친 뒤 thin instance.
+    //   섬 가장자리 쪽에 배치해 «숲이 둘러싼 섬» 실루엣을 만들고, 노드·길·조각·시작점은 피한다.
+    const clearWide = (x, z) => {
+      for (const q of nodes) if (Math.hypot(x - q.x, z - q.z) < 5.5) return false;
+      for (const [a, b] of edges) {
+        const p1 = pos[a], q1 = pos[b];
+        if (p1 && q1 && distSeg(x, z, p1.x, p1.z, q1.x, q1.z) < 2.6) return false;
+      }
+      for (let i = 0; i < SHARDS; i++) {
+        const s = shardPos(I.seed || 0, i);
+        if (Math.hypot(x - s.x, z - s.z) < 3.0) return false;
+      }
+      return Math.hypot(x - st.x, z - st.z) >= 5.5;
+    };
+    const sampleWide = (rMin, rMax, want) => {
+      const out = [];
+      for (let tries = 0; out.length < want && tries < want * 40; tries++) {
+        const r = rMin + Math.sqrt(rng()) * (rMax - rMin);
+        const th = rng() * Math.PI * 2;
+        const x = Math.cos(th) * r, z = Math.sin(th) * r;
+        if (clearWide(x, z)) out.push({ x, z, ry: rng() * Math.PI * 2, s: 0.85 + rng() * 0.45 });
+      }
+      return out;
+    };
+    const BARK = [0.42, 0.30, 0.20], LEAF_A = [0.28, 0.62, 0.30], LEAF_B = [0.38, 0.72, 0.34];
+    // 둥근 활엽수: 줄기 + 잎 덩어리 3개
+    {
+      const trunk = B.MeshBuilder.CreateCylinder('isl_tr1', { diameterTop: 0.26, diameterBottom: 0.38, height: 1.7, tessellation: 7 }, I.scene);
+      trunk.position.y = 0.85;
+      const l1 = B.MeshBuilder.CreateSphere('isl_l1', { diameter: 2.0, segments: 6 }, I.scene); l1.position.set(0, 2.4, 0);
+      const l2 = B.MeshBuilder.CreateSphere('isl_l2', { diameter: 1.5, segments: 6 }, I.scene); l2.position.set(0.65, 2.0, 0.3);
+      const l3 = B.MeshBuilder.CreateSphere('isl_l3', { diameter: 1.4, segments: 6 }, I.scene); l3.position.set(-0.6, 2.1, -0.35);
+      const tree = paintMerge('isl_treeRound', [
+        { mesh: trunk, color: BARK }, { mesh: l1, color: LEAF_A }, { mesh: l2, color: LEAF_B }, { mesh: l3, color: LEAF_B },
+      ]);
+      thin(tree, sampleWide(17, 36.5, LOW ? 10 : 22), 0);
+      if (I.shadow) I.shadow.addShadowCaster(tree, false);
+    }
+    // 야자나무: 살짝 휜 줄기 + 부채 잎 6장
+    {
+      const seg1 = B.MeshBuilder.CreateCylinder('isl_ps1', { diameterTop: 0.20, diameterBottom: 0.28, height: 1.5, tessellation: 6 }, I.scene);
+      seg1.position.y = 0.75;
+      const seg2 = B.MeshBuilder.CreateCylinder('isl_ps2', { diameterTop: 0.16, diameterBottom: 0.20, height: 1.5, tessellation: 6 }, I.scene);
+      seg2.position.set(0.14, 2.2, 0); seg2.rotation.z = -0.18;
+      const parts = [{ mesh: seg1, color: BARK }, { mesh: seg2, color: BARK }];
+      for (let k = 0; k < 7; k++) {
+        // 잎: 납작하게 누른 타원 — 각진 판 대신 끝이 둥근 잎 모양이 된다
+        const leaf = B.MeshBuilder.CreateSphere('isl_pl' + k, { diameter: 1, segments: 5 }, I.scene);
+        const a = (k / 7) * Math.PI * 2;
+        leaf.scaling.set(1.5, 0.07, 0.36);
+        leaf.position.set(0.26 + Math.cos(a) * 0.74, 2.84, Math.sin(a) * 0.74);
+        leaf.rotation.y = -a;
+        leaf.rotation.z = -0.46;                        // 끝이 처지도록 기울인다
+        parts.push({ mesh: leaf, color: k % 2 ? LEAF_A : LEAF_B });
+      }
+      const palm = paintMerge('isl_palm', parts);
+      rebuildNormals(palm);                             // 납작하게 누른 잎은 법선이 깨지기 쉬워 다시 계산한다
+      thin(palm, sampleWide(20, 38, LOW ? 6 : 12), 0);
+      if (I.shadow) I.shadow.addShadowCaster(palm, false);
+    }
+    // 덤불: 잎 덩어리 2개
+    {
+      const b1 = B.MeshBuilder.CreateSphere('isl_bu1', { diameter: 0.9, segments: 5 }, I.scene); b1.position.y = 0.32; b1.scaling.y = 0.7;
+      const b2 = B.MeshBuilder.CreateSphere('isl_bu2', { diameter: 0.7, segments: 5 }, I.scene); b2.position.set(0.45, 0.26, 0.2); b2.scaling.y = 0.7;
+      const bush = paintMerge('isl_bush', [{ mesh: b1, color: LEAF_A }, { mesh: b2, color: LEAF_B }]);
+      rebuildNormals(bush);
+      thin(bush, sampleWide(8, 37, LOW ? 16 : 34), 0);
+    }
+  }
+
+  // 합친 메시의 법선을 정점 위치에서 다시 계산한다(비균등 스케일로 누른 도형의 음영이 검게 죽는 것을 막는다)
+  function rebuildNormals(mesh) {
+    const B = window.BABYLON;
+    try {
+      const pos = mesh.getVerticesData(B.VertexBuffer.PositionKind);
+      const idx = mesh.getIndices();
+      if (!pos || !idx) return;
+      const n = [];
+      B.VertexData.ComputeNormals(pos, idx, n);
+      mesh.setVerticesData(B.VertexBuffer.NormalKind, n);
+    } catch (e) { /* 실패해도 원본 법선으로 계속 */ }
   }
 
   // 떠다니는 빛가루: 공용 점 텍스처 파티클(저사양은 줄인다)
@@ -502,6 +708,10 @@
     I.engine.setHardwareScalingLevel(Math.min(1.5, window.devicePixelRatio || 1));
     I.scene = new B.Scene(I.engine);
     I.scene.clearColor = new B.Color4(0.80, 0.90, 0.96, 1);   // 지평선 색과 같게 맞춘다
+    I.scene.skipPointerMovePicking = true;                   // 포인터 이동마다 pick 을 돌지 않는다(탭 판정만 쓴다)
+    I.scene.autoClearDepthAndStencil = true;
+    I.quality = 0;                                           // 0 = 원본 · 1 = 그림자/글로우 끔 · 2 = 해상도까지 낮춤
+    I.probe = { t: 0, f: 0, low: 0 };
     buildSky();
     buildLights();
 
@@ -1004,6 +1214,13 @@
     if (I.seaTex) { I.seaTex.uOffset += dt * 0.010; I.seaTex.vOffset += dt * 0.004; }
     if (I.seaGlint) { I.seaGlint.uOffset -= dt * 0.006; I.seaGlint.vOffset += dt * 0.009; }
     if (I.foamMat) I.foamMat.alpha = 0.75 + 0.2 * Math.sin(I.t * 1.6);
+    // 구름은 바람을 타고 같은 방향으로 흐른다(섬 밖으로 나가면 반대편에서 다시 들어온다)
+    if (I.clouds) {
+      I.clouds.forEach((c) => {
+        c.mesh.position.x += dt * c.sp;
+        if (c.mesh.position.x > 190) c.mesh.position.x = -190;
+      });
+    }
     const view = window.Expedition ? window.Expedition.view() : null;
     if (!view) return;
     moveStep(dt);
@@ -1058,6 +1275,30 @@
     I.cam.target = window.BABYLON.Vector3.Lerp(I.cam.target, tgt, Math.min(1, dt * 6));
     pickShards(view);
     updatePrompt(view);
+    watchFps(dt);
+  }
+
+  // FPS 감시 — 2.5초 평균이 26fps 미만으로 2번 연속이면 한 단계 낮춘다(내려가기만, 되올리지 않는다).
+  //   1단계: 그림자 · 글로우 · 빛가루 끔 / 2단계: 렌더 해상도까지 낮춤.
+  function watchFps(dt) {
+    const p = I.probe;
+    if (!p || I.quality >= 2) return;
+    p.f++; p.t += dt;
+    if (p.t < 2.5) return;
+    const fps = p.f / p.t;
+    p.f = 0; p.t = 0;
+    if (fps >= 26) { p.low = 0; return; }
+    if (++p.low < 2) return;
+    p.low = 0;
+    I.quality++;
+    if (I.quality === 1) {
+      if (I.shadow) { try { I.shadow.getShadowMap().renderList = []; } catch (e) { /* 무시 */ } }
+      if (I.glow) { try { I.glow.isEnabled = false; } catch (e) { /* 무시 */ } }
+      if (I.motes) { try { I.motes.stop(); } catch (e) { /* 무시 */ } }
+      if (I.campFx) I.campFx.forEach((fx) => { if (fx.ps) { try { fx.ps.stop(); } catch (e) { /* 무시 */ } } });
+    } else if (I.engine) {
+      I.engine.setHardwareScalingLevel(Math.max(2, (window.devicePixelRatio || 1) * 1.6));
+    }
   }
 
   // ───────── 열기 · 닫기 ─────────
@@ -1155,6 +1396,7 @@
     I.sun = null; I.shadow = null; I.glow = null; I.skyTex = null;
     I.seaTex = null; I.seaGlint = null; I.foamMat = null; I.terrain = null; I.debrisSpin = null; I.flag = null; I.dotTex = null;
     I.deco = []; I.fallback = null; I.motes = null; I.debrisSpin = null;
+    I.clouds = []; I.grassTex = null;
   }
 
   function close() {
