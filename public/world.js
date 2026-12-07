@@ -25,10 +25,37 @@
   const rr = (a, b) => a + rnd() * (b - a);
   const pickOne = (arr) => arr[Math.min(arr.length - 1, (rnd() * arr.length) | 0)];
 
-  const WORLD_SIZE = 184;
-  const EDGE_R = 62;        // 걸어다닐 수 있는 반경
+  // ★ 2026-12-07 (v1.94) 지도 확장 — 지형 184→320(±160), 걸을 수 있는 반경 62→112(면적 약 3.3배).
+  //   바깥 고리(r 64~110)에 탐험 거점 5곳 + 숲·꽃·바위·오솔길을 추가했다(OUTER_SPOTS · buildOuterRegions).
+  //   기존 마을(r≤62)의 배치·난수 시퀀스는 그대로다 — 바깥 권역은 전용 시드 rnd2 만 쓴다.
+  const WORLD_SIZE = 320;
+  const EDGE_R = 112;       // 걸어다닐 수 있는 반경
   const WATER_Y = -0.6;
   const LAKE = { x: 27, z: 12 };
+  // ★ v1.94 바깥 권역 거점 좌표 — 기존 거점(돌원 153°·전망대 -45°·버드나무숲 -130°)과 호수(24°)·농장(44°)을 피해 배치.
+  //   heightAt 가 hill 좌표를 읽으므로(언덕 지형) 반드시 상단 상수로 둔다.
+  const OUTER_SPOTS = {
+    hill:   { x: -66, z:  66 },   // 남서쪽 — 언덕 전망대(지형에 +8.5m 언덕)
+    ruins:  { x:   4, z: -94 },  // 북쪽 — 고대 유적(부서진 기둥 + 제단)
+    forest: { x:  96, z: -10 },  // 동쪽 — 숲의 심장(거목 + 통나무 의자)
+    mill:   { x: -98, z:  -6 },  // 서쪽 — 들판 풍차 언덕(두 번째 풍차 + 밭)
+    flower: { x:  -8, z:  98 }   // 남쪽 — 꽃 언덕(정자 + 분수 + 꽃밭)
+  };
+  const RIDGE_IN = EDGE_R - 4, RIDGE_OUT = EDGE_R + 30;   // 외곽 산맥이 솟기 시작하는 반경(경계 바로 밖)
+  // 바깥 권역 전용 난수 — 전역 rnd() 시퀀스를 «한 번도» 소모하지 않는다(기존 배치 보존이 핵심 규율)
+  let _seed2 = 20261207;
+  function rnd2() {
+    _seed2 = (_seed2 * 1664525 + 1013904223) % 4294967296;
+    return _seed2 / 4294967296;
+  }
+  const rr2 = (a, b) => a + rnd2() * (b - a);
+  const OUTER_PATHS = [
+    { pts: [[30, -38], [24, -56], [14, -72], [6, -84], [2, -90]], w: 1.8 },            // 전망대 → 고대 유적
+    { pts: [[16.5, 9.5], [24, 0], [40, -6], [60, -8], [78, -8], [90, -9]], w: 1.8 },   // 호수길 → 숲의 심장
+    { pts: [[-46, 17], [-58, 14], [-72, 10], [-84, 6], [-93, 0]], w: 1.8 },             // 돌원 → 들판 풍차
+    { pts: [[0.5, 25.5], [-2, 40], [-6, 58], [-6, 76], [-6, 92]], w: 1.9 },             // 마을 입구 → 꽃 언덕
+    { pts: [[-3, 42], [-18, 44], [-34, 50], [-50, 58], [-62, 63], [-66, 66]], w: 1.7 }  // 꽃 언덕길 → 언덕 전망대
+  ];
   // 충돌 반경(원본 스케일 기준, 배치 스케일을 곱해 사용)
   const COLL_R = {
     house1: 2.4, house2: 2.7, house3: 2.3, house4: 2.4, inn: 2.8,
@@ -98,7 +125,8 @@
     prints: null,    // 발자국 링 버퍼(24장)
     sparkle: null,   // 수집 흡입 광휘 파티클(≤40)
     bloomT: 0, dofT: 0,             // 화면 펄스 타이머(블룸/DOF)
-    __lastInput: 0, onCanvasDown: null, rippleTex: null
+    __lastInput: 0, onCanvasDown: null, rippleTex: null,
+    outposts: null   // ★ 2026-12-07 (v1.94) 바깥 권역 상태 { runes:[{mat,orb,ring,base,ph}] } — closeWorld 가 비운다
   };
 
   // ────────────────────────── 지형 ──────────────────────────
@@ -122,9 +150,12 @@
     const lowK = 0.55;
     h *= (1 - low * lowK);
     h -= (1 - smoothstep(3.0, 12.0, dl)) * 4.2;
-    // 외곽 산맥
-    const ridge = smoothstep(60, 88, r);
+    // 외곽 산맥 — 경계(EDGE_R) 바로 밖에서 솟기 시작해 지형 가장자리까지 이어진다(v1.94: 60→88 에서 함께 밖으로)
+    const ridge = smoothstep(RIDGE_IN, RIDGE_OUT, r);
     h += ridge * (Math.sin(x * 0.071) * Math.cos(z * 0.066) * 13 + 9.5);
+    // ★ v1.94 언덕 전망대 — 남서쪽 바깥 권역에 +8.5m 의 완만한 언덕(반경 24m). r≤62 마을 영향 0.
+    const dh = Math.hypot(x - OUTER_SPOTS.hill.x, z - OUTER_SPOTS.hill.z);
+    h += (1 - smoothstep(5, 24, dh)) * 8.5;
     // 호수 밖은 바닥을 -2.4 로 제한 (깊은 구덩이 방지)
     if (dl > 13.5) h = Math.max(h, -2.4);
     return h;
@@ -339,7 +370,9 @@
     }
     dt.update(false);
     _seed = savedSeed;                 // 배치 시퀀스 원복
-    dt.uScale = 5; dt.vScale = 5;
+    // ★ v1.94 — 지형이 184→320 으로 넓어져도 «타일당 미터수» 가 그대로 되게 비례 스케일(5 → 약 8.7)
+    const gk = WORLD_SIZE / 184;
+    dt.uScale = 5 * gk; dt.vScale = 5 * gk;
     dt.anisotropicFilteringLevel = 8;
     return dt;
   }
@@ -465,7 +498,7 @@
     sun.diffuse = new BABYLON.Color3(1, 0.96, 0.87);
     sun.position = new BABYLON.Vector3(-56, 78, -70);
     sun.autoCalcShadowZBounds = false;
-    sun.shadowMinZ = 1; sun.shadowMaxZ = 150;
+    sun.shadowMinZ = 1; sun.shadowMaxZ = 230;   // ★ v1.94 — 지도가 넓어져 멀리 있는 투영체까지 깊이 범위 확대(직교 투영이라 정밀도 손실 없음)
     sun.renderPriority = 200;
 
     const sh = new BABYLON.ShadowGenerator(2048, sun);
@@ -488,7 +521,8 @@
 
   // ────────────────────────── 지형 / 물 / 길 ──────────────────────────
   function createTerrain(scene) {
-    const seg = 228;
+    // ★ v1.94 — 세그먼트 228→384: 정점 간격을 원본(184/228≈0.81m) 과 같은 0.83m 로 유지(정점 52k→148k)
+    const seg = 384;
     const ground = BABYLON.MeshBuilder.CreateGround('wTerrain',
       { width: WORLD_SIZE, height: WORLD_SIZE, subdivisions: seg, updatable: true }, scene);
     const pos = ground.getVerticesData(BABYLON.VertexBuffer.PositionKind);
@@ -552,7 +586,7 @@
       //   updateEnvironment 가 카메라 부무 길이에 따라 bumpTexture.level(강도) 을 0.5↔0.16 로
       //   부드럽게 낮춰 원거리에서의 노이즈 떨림을 없앤다(2-material 분할보다 단순·안전).
       const bump = normalTexture(scene, 'wGroundNrm', 256, 2.6, 5);
-      bump.uScale = 30; bump.vScale = 30;
+      bump.uScale = 30 * (WORLD_SIZE / 184); bump.vScale = 30 * (WORLD_SIZE / 184);   // ★ v1.94 지형 비례
       gm.bumpTexture = bump;
       gm.bumpTexture.level = 0.45;
       W.groundBump = bump;
@@ -1686,7 +1720,7 @@
       mgr.isPickable = false;
       for (let i = 0; i < 24; i++) {
         const sp = mgr.createInstance('cl' + i);
-        const r = rr(48, 118);
+        const r = rr(60, 150);   // ★ v1.94 — 구름 띠도 넓어진 지도(±160) 에 맞춰 48~118 → 60~150 (rnd 소모 횟수 동일)
         const a = rr(0, Math.PI * 2);
         sp.position.set(Math.cos(a) * r, rr(26, 46), Math.sin(a) * r);
         const sc = rr(16, 34);
@@ -3711,11 +3745,14 @@
 
   // ── 길가 꾸미기 — 오솔길 가장자리에 마카롱색 꽃무리(≤64) + 자갈(≤46). nz 인덱스 노이즈만
   //    써서 «기존 배치 rnd 시퀀스를 1회도 소모하지 않는다». blockReason 으로 집/울타리 침범 방지.
-  function dressPaths(scene) {
+  //  lines/soff: ★ v1.94 — 바깥 오솔길(OUTER_PATHS) 도 같은 함수로 꾸민다(인덱스 노이즈에 오프셋만 더해 패턴 반복 방지)
+  function dressPaths(scene, lines, soff) {
+    const LINES = lines || PATH_LINES;
+    const SO = soff || 0;
     try {
       let fi = 0, pi = 0;
-      for (let li = 0; li < PATH_LINES.length; li++) {
-        const L = PATH_LINES[li];
+      for (let li = 0; li < LINES.length; li++) {
+        const L = LINES[li];
         const segs = [];
         let total = 0;
         for (let i = 0; i < L.pts.length - 1; i++) {
@@ -3735,20 +3772,20 @@
           const px = lerp(seg.a[0], seg.b[0], lt), pz = lerp(seg.a[1], seg.b[1], lt);
           const il = Math.hypot(seg.dx, seg.dz) || 1;
           const nx2 = -seg.dz / il, nzv = seg.dx / il;      // 진행 방향의 수직
-          const side = nz(li * 131 + s, 71) > 0.5 ? 1 : -1;
-          const off = L.w * 0.5 + 0.5 + nz(li * 137 + s, 72) * 1.0;
-          const x = px + nx2 * side * off + (nz(li * 139 + s, 73) - 0.5) * 1.4;
-          const z = pz + nzv * side * off + (nz(li * 149 + s, 74) - 0.5) * 1.4;
+          const side = nz(li * 131 + s + SO, 71) > 0.5 ? 1 : -1;
+          const off = L.w * 0.5 + 0.5 + nz(li * 137 + s + SO, 72) * 1.0;
+          const x = px + nx2 * side * off + (nz(li * 139 + s + SO, 73) - 0.5) * 1.4;
+          const z = pz + nzv * side * off + (nz(li * 149 + s + SO, 74) - 0.5) * 1.4;
           if (heightAt(x, z) < WATER_Y + 0.28) continue;
           if (blockReason(x, z)) continue;                  // 건물/울타리/바위 위에는 심지 않는다
-          if (fi < 64 && nz(li * 151 + s, 75) < 0.62) {
-            spawn('flowers', x, z, 0.42 + nz(li * 157 + s, 76) * 0.30,
-              nz(li * 163 + s, 77) * 6.28, { shadow: false, collide: false });
+          if (fi < 64 && nz(li * 151 + s + SO, 75) < 0.62) {
+            spawn('flowers', x, z, 0.42 + nz(li * 157 + s + SO, 76) * 0.30,
+              nz(li * 163 + s + SO, 77) * 6.28, { shadow: false, collide: false });
             fi++;
           } else if (pi < 46) {
-            const k = nz(li * 167 + s, 78) < 0.5 ? 'rock2' : 'rock4';
-            spawn(k, x, z, 0.13 + nz(li * 173 + s, 79) * 0.10,
-              nz(li * 179 + s, 80) * 6.28, { shadow: false, collide: false, yOff: -0.04 });
+            const k = nz(li * 167 + s + SO, 78) < 0.5 ? 'rock2' : 'rock4';
+            spawn(k, x, z, 0.13 + nz(li * 173 + s + SO, 79) * 0.10,
+              nz(li * 179 + s + SO, 80) * 6.28, { shadow: false, collide: false, yOff: -0.04 });
             pi++;
           }
         }
@@ -3846,7 +3883,11 @@
     const dim = clamp(1 - wx.cloud * 0.30 - wx.rain * 0.42 - wx.mist * 0.18, 0.25, 1);
     if (W.sun) {
       W.sun.direction.set(-sd.x / LL, -ly / LL, -sd.z / LL);
-      W.sun.position.set(sd.x * 90, ly * 90, sd.z * 90);   // 그림자 방향이 태양(밤엔 달)을 따라간다
+      // ★ v1.94 — 그림자 «원점» 을 플레이어의 수평 위치로 옮긴다. 지도가 2배 넓어지면 낮은 태양 고도에서
+      //   원점 고정 광원(90m) 밖의 투영체가 깊이 범위를 벗어나 그림자가 사라졌다. 방향광이라 조명 자체는
+      //   위치와 무관하며, ShadowGenerator 의 정교 사각형은 투영체 전체를 다시 계산하므로 커버리지는 그대로다.
+      const sx = W.root ? W.root.position.x : 0, sz = W.root ? W.root.position.z : 0;
+      W.sun.position.set(sx + sd.x * 90, ly * 90, sz + sd.z * 90);   // 그림자 방향이 태양(밤엔 달)을 따라간다
       W.sun.intensity = pal.sunI * dim;
       W.sun.diffuse.copyFrom(pal.sunC);
     }
@@ -4256,7 +4297,8 @@
   // ── L4-5. 나비 — 꽃길(길가 꾸미기 꽃무리 구간) 위 4마리, 두 날개 삼각판 현 대칭 +
   //    랜덤 워크 방산. «오직 낮에만» (nightK 0.5 이상에서 숨는다).
   //    슬롯: W.fx.particles 재사용(보고서 명기) — 재질은 starRingM/signIron «재사용»(새 재질 0).
-  const BUTTERFLY_SPOTS = [[1.8, 9.5], [-6.5, -1.5], [9.5, 8.2], [-14.5, 14.0]];
+  //    ★ 2026-12-07 (v1.95) 바깥 꽃 언덕·숲의 심장에 2마리 추가(계 6마리 — 시스템 구조는 그대로)
+  const BUTTERFLY_SPOTS = [[1.8, 9.5], [-6.5, -1.5], [9.5, 8.2], [-14.5, 14.0], [-5, 93], [94, -13]];
   function ensureButterflies(scene) {
     if (W.butterflies || !scene) return;
     try {
@@ -4865,7 +4907,7 @@
     W.clouds.forEach((c) => {
       // ★ 2026-11-21 (v1.73) L2 — 표류 속도가 W.weather.windStrength 를 따른다(비바람에 몰리는 구름)
       c.position.x += dt * (0.55 + (W.weather ? W.weather.windStrength * 1.5 : 0));
-      if (c.position.x > 128) c.position.x = -128;
+      if (c.position.x > 168) c.position.x = -168;   // ★ v1.94 구름 순환 범위(지도 ±160)
     });
     if (W.birds && W.fx.birds) {   // ★ v1.73 fx.birds 가드 — 끄면 스프라이트 갱신 스킵
       // ★ 2026-11-21 (v1.73) L4 — 떼(boid) 비행: 무리 중심이 마을 큰 원을 도는데, 개체는
@@ -5072,6 +5114,7 @@
     updateStarfall(dt);
     updatePeers(dt);          // v1.35 친구 위치 보간·근접 판정
     updateCrystals(dt);       // ★ 2026-11-20 (v1.71) 수정 구슬 부유·자전
+    updateOutposts(dt);       // ★ 2026-12-07 (v1.94) 바깥 권역 — 유적 룬 구슬 부유·발광 펄스(메시 2개, 전 티어 동작)
     updateLighthouse(dt);     // ★ v1.84 기억의 등대 — 켜진 등불 회전·밤 빛줄기
     updateRumi(dt);           // ★ 2026-11-20 (v1.71) 루미 NPC — 시간표·대기 부유·근접 판정
     updateLife(dt);           // ★ 2026-11-21 (v1.73) L4/L5/L6 — 생명감·스토리·마감 프레임 오케스트레이터
@@ -5322,12 +5365,14 @@
   // v1.33 원경 능선 — 지형(±92) 바깥에 «대기 원근» 3겹을 세워 깊이를 만든다.
   //   가까울수록 짙고 멀수록 옅은 청회색. 안개 대신 «링 자체의 3단 명도차» 로 사라진다.
   function createDistantRidges(scene) {
-    // v1.33: 숲에 가리지 않되, EDGE_R(62) 밖으로 충분히 밀어 «검은 벽» 이 되지 않게 한다.
+    // v1.33: 숲에 가리지 않되, EDGE_R 밖으로 충분히 밀어 «검은 벽» 이 되지 않게 한다.
     //   가까울수록 짙은 녹회 → 멀수록 옅은 청회. 대기 원근은 색 3단으로만 표현한다.
+    //   ★ v1.94 — 지형(±160)·경계(112) 가 넓어져 3겹을 106/132/158 → 196/232/270 으로 함께 밖으로.
+    //     첫 겹의 아래쪽(y=-12)은 경계에 선 플레이어가 지형 가장자리 밖 «빈 하늘» 을 보지 않게 하는 덮개다.
     const rings = [
-      { r: 106, h: 30, col: '#7f9c8c', seg: 72, jag: 0.30 },
-      { r: 132, h: 42, col: '#9ab6b6', seg: 72, jag: 0.40 },
-      { r: 158, h: 54, col: '#bdd2d4', seg: 72, jag: 0.48 }
+      { r: 196, h: 52, col: '#7f9c8c', seg: 72, jag: 0.30 },
+      { r: 232, h: 70, col: '#9ab6b6', seg: 72, jag: 0.40 },
+      { r: 270, h: 88, col: '#bdd2d4', seg: 72, jag: 0.48 }
     ];
     rings.forEach((R, ri) => {
       const bottom = [], top = [];
@@ -5336,7 +5381,7 @@
         const rr2 = R.r + Math.sin(a * (6 + ri) + ri) * 4.5;
         const wave = 0.55 + 0.45 * (Math.sin(a * (7 + ri * 2) + ri * 1.7) + 1) * 0.5;
         const h = R.h * wave + nz(i, 40 + ri) * R.h * R.jag;
-        bottom.push(new BABYLON.Vector3(Math.cos(a) * rr2, -8, Math.sin(a) * rr2));
+        bottom.push(new BABYLON.Vector3(Math.cos(a) * rr2, -12, Math.sin(a) * rr2));   // ★ v1.94 아래쪽 -8→-12 (넓어진 지형 가장자리 덮개)
         top.push(new BABYLON.Vector3(Math.cos(a) * rr2, h, Math.sin(a) * rr2));
       }
       const mesh = BABYLON.MeshBuilder.CreateRibbon('wRidge' + ri,
@@ -5437,6 +5482,637 @@
     orb.position.set(px, heightAt(px, pz) + 0.66, pz);
     orb.material = emissiveMat(scene, 'plazaOrbM', '#ffe6a6', 0.9);
     orb.isPickable = false;
+  }
+
+  // ══════════════ ★ 2026-12-07 (v1.94) 바깥 권역 — 지도 확장 본체 ══════════════
+  //  걸을 수 있는 반경 62→112 로 넓어진 «바깥 고리(r 64~110)» 를 채운다. 기존 마을(r≤62) 은 건드리지 않는다.
+  //  규율: ① 새 PointLight 0개(예산 9 그대로 — 모닥불 대신 등롱 emissive + GlowLayer)
+  //        ② 난수는 rnd2 만(기존 rnd() 시퀀스 불변) ③ 잔디는 commitThinGrass 전에 배치(thinInstance)
+  //        ④ 소품은 spawn() 경로(sp_ 래퍼) → freezeStaticProps 가 자동 고정 ⑤ 상태는 W.outposts 하나.
+  //  거점 5곳(모두 «보고·걷는» 공간 — 학습·보상 시스템은 그대로):
+  //    언덕 전망대(돌담·망원경·깃발) · 고대 유적(기둥·제단·룬 구슬) · 숲의 심장(거목·통나무 의자·등롱)
+  //    들판 풍차 언덕(풍차 2호·우물·밭 울타리) · 꽃 언덕(정자·분수·꽃밭)  + 오솔길 5개(OUTER_PATHS)
+  const OUTER_CLEAR = { hill: 17, ruins: 16, forest: 13.5, mill: 17, flower: 21 };   // 거점 중심에서 «나무 없는» 반경(카메라 붐 12m+여유 → 최소 16)
+  // 점이 여러 폴리라인의 «반폭 halfW» 사각형 안에 들어가는가 (선분 거리 — SEGS 충돌과 같은 수학)
+  function nearPolyline(x, z, lines, halfW) {
+    const hw2 = halfW * halfW;
+    for (let li = 0; li < lines.length; li++) {
+      const pts = lines[li].pts;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const vx = pts[i + 1][0] - pts[i][0], vz = pts[i + 1][1] - pts[i][1];
+        const wx = x - pts[i][0], wz = z - pts[i][1];
+        const len2 = vx * vx + vz * vz || 1;
+        let t = (wx * vx + wz * vz) / len2;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const px = pts[i][0] + vx * t - x, pz = pts[i][1] + vz * t - z;
+        if (px * px + pz * pz < hw2) return true;
+      }
+    }
+    return false;
+  }
+  function nearOuterPath(x, z, halfW) { return nearPolyline(x, z, OUTER_PATHS, halfW); }
+  function nearOuterSpot(x, z, extra) {
+    for (const k in OUTER_SPOTS) {
+      const s = OUTER_SPOTS[k];
+      if (Math.hypot(x - s.x, z - s.z) < OUTER_CLEAR[k] + (extra || 0)) return true;
+    }
+    const m = OUTER_SPOTS.mill;   // 들판 풍차 «밭»(울타리 사각형) 도 비운다
+    return x > m.x + 12 && x < m.x + 33 && z > m.z - 12 && z < m.z + 12;
+  }
+  // 새 오솔길 위에 이미 서 있는 기존 나무·덤불·바위를 치운다(clearGlade 과 같은 방식 — r<24 마을 안쪽은 절대 안 건드림)
+  //   잔디는 아직 thin 버퍼(W.grassThin) 이므로 배열에서 걸러 낸다.
+  function clearOuterCorridor(scene) {
+    const halfW = 2.6;
+    let killed = 0;
+    scene.transformNodes.slice().forEach((n) => {
+      if (!GLADE_RE.test(n.name)) return;
+      if (Math.hypot(n.position.x, n.position.z) < 24) return;
+      if (!nearOuterPath(n.position.x, n.position.z, halfW)) return;
+      for (let i = COLL.length - 1; i >= 0; i--) {
+        const c = COLL[i];
+        if (Math.abs(c.x - n.position.x) < 1e-4 && Math.abs(c.z - n.position.z) < 1e-4) COLL.splice(i, 1);
+      }
+      killed++;
+      try { n.dispose(); } catch (e) { }
+    });
+    Object.keys(W.grassThin || {}).forEach((k) => {
+      const list = W.grassThin[k];
+      if (list && list.length) W.grassThin[k] = list.filter((g) => !nearOuterPath(g.x, g.z, halfW));
+    });
+    return killed;
+  }
+
+  // 절차 구조물 공통 헬퍼 — sp_ 래퍼 아래에 두어 freezeStaticProps 대상이 되게 한다(애니메이션 대상은 별도 노드)
+  function outerPut(scene, wrap, mesh, mat, px, py, pz) {
+    mesh.position.set(px, py, pz);
+    mesh.material = mat; mesh.parent = wrap;
+    mesh.isPickable = false; mesh.receiveShadows = true; mesh.castShadow = true;
+    return mesh;
+  }
+  function outerStoneMat(scene, name, hex, texName, seed) {
+    const m = pbr(scene, name, hex, 0.94, 0);
+    m.albedoTexture = rockStrataTexture(scene, texName, seed);
+    return m;
+  }
+
+  // ★ 2026-12-07 (v1.95) 오솔길 입구점 계산 — 거점에 가장 가까운 OUTER_PATHS 를 찾아,
+  //   반지름 R 원에 «들어가는» 교점 + 진행/수직 단위벡터를 돌려 준다(아치·표지석 배치에 씀)
+  function outerPathEntry(c, R) {
+    let best = null;
+    OUTER_PATHS.forEach((p) => {
+      const last = p.pts[p.pts.length - 1];
+      const d = Math.hypot(last[0] - c.x, last[1] - c.z);
+      if (!best || d < best.d) best = { d, pts: p.pts };
+    });
+    if (!best) return null;
+    for (let i = 0; i < best.pts.length - 1; i++) {
+      const o = best.pts[i], q = best.pts[i + 1];
+      const dx = q[0] - o[0], dz = q[1] - o[1];
+      const fx = o[0] - c.x, fz = o[1] - c.z;
+      const A = dx * dx + dz * dz, Bq = 2 * (fx * dx + fz * dz), Cq = fx * fx + fz * fz - R * R;
+      const disc = Bq * Bq - 4 * A * Cq;
+      if (disc < 0 || A === 0) continue;
+      const t = (-Bq - Math.sqrt(disc)) / (2 * A);   // 원에 «들어가는» 교점(작은 근)
+      if (t >= 0 && t <= 1) {
+        const ex = o[0] + dx * t, ez = o[1] + dz * t;
+        const il = Math.hypot(dx, dz) || 1;
+        return { x: ex, z: ez, ix: dx / il, iz: dz / il, vx: -dz / il, vz: dx / il };
+      }
+    }
+    return null;
+  }
+
+  // ① 고대 유적 — 기둥 원형 8개(5기 서 있음·3기 넘어짐) + 중앙 제단 + 룬 구슬(emissive, 라이트 아님) + 돌조각
+  //   ★ 2026-12-07 (v1.95) 정밀화 — 서 있는 기둥에 주두(柱头) · 마을 쪽 입구에 반쯤 무너진 아치 ·
+  //   제단 둘레 석판 8장 · 오솔길 따라 표지석 2기(룬 점 발광) — 구조·충돌 규칙은 그대로(rnd2 만 사용)
+  function buildRuins(scene) {
+    const c = OUTER_SPOTS.ruins;
+    const stone = outerStoneMat(scene, 'ruinStone', '#a69d89', 'ruinStrata', 17);
+    const moss = outerStoneMat(scene, 'ruinMoss', '#7f8f66', 'ruinStrata', 17);
+    const rune = emissiveMat(scene, 'ruinRune', '#7fe0ff', 1.15);
+    const wrap = new BABYLON.TransformNode('sp_ruins', scene);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2;
+      const px = c.x + Math.cos(a) * 9.5, pz = c.z + Math.sin(a) * 9.5;
+      const y = heightAt(px, pz);
+      if (i % 3 === 1) {
+        // 넘어진 기둥 — z 로 90° 눕힌 뒤 y 회전으로 방향을 정한다(요→피치→롤 순서라 가능)
+        const len = rr2(2.6, 3.8);
+        const m = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('ruinFall' + i, { height: len, diameter: 0.78, tessellation: 10 }, scene),
+          i % 2 ? moss : stone, px, y + 0.42, pz);
+        m.rotation.z = Math.PI / 2 - rr2(0.0, 0.12);
+        m.rotation.y = a + rr2(-0.6, 0.6);
+        COLL.push({ x: px, z: pz, r: 0.9 });
+      } else {
+        const h = rr2(2.2, 5.8);
+        const m = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('ruinPillar' + i, { height: h, diameterTop: 0.72, diameterBottom: 0.86, tessellation: 10 }, scene),
+          stone, px, y + h / 2, pz);
+        m.rotation.x = rr2(-0.04, 0.04); m.rotation.z = rr2(-0.05, 0.05);
+        // ★ v1.95 주두(柱头) — 서 있는 기둥마다 상부에 널찍한 돌받침(높이에 따라 크게)
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('ruinCap' + i, { width: 1.0, height: 0.26, depth: 1.0 }, scene),
+          i % 2 ? moss : stone, px, y + h + 0.13, pz);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('ruinBase' + i, { width: 1.3, height: 0.36, depth: 1.3 }, scene), moss, px, y + 0.18, pz);
+        COLL.push({ x: px, z: pz, r: 0.62 });
+      }
+    }
+    const y0 = heightAt(c.x, c.z);
+    outerPut(scene, wrap, BABYLON.MeshBuilder.CreateBox('ruinAltar', { width: 2.4, height: 0.9, depth: 1.5 }, scene), stone, c.x, y0 + 0.45, c.z);
+    outerPut(scene, wrap, BABYLON.MeshBuilder.CreateBox('ruinAltarTop', { width: 2.8, height: 0.16, depth: 1.9 }, scene), moss, c.x, y0 + 0.98, c.z);
+    COLL.push({ x: c.x, z: c.z, r: 1.6 });
+    // 룬 구슬 + 링 — 부유·선회하므로 sp_ 래퍼 «밖» 의 별도 노드(얼면 애니메이션이 죽는다)
+    if (!W.outposts) W.outposts = { runes: [] };
+    const anim = new BABYLON.TransformNode('ruinAnim', scene);
+    anim.position.set(c.x, y0 + 1.75, c.z);
+    const orb = BABYLON.MeshBuilder.CreateSphere('ruinOrb', { diameter: 0.62, segments: 14 }, scene);
+    orb.material = rune; orb.isPickable = false; orb.parent = anim;
+    const ring = BABYLON.MeshBuilder.CreateTorus('ruinRing', { diameter: 1.3, thickness: 0.05, tessellation: 28 }, scene);
+    ring.material = rune; ring.isPickable = false; ring.parent = anim;
+    ring.rotation.x = Math.PI / 2.4;
+    W.outposts.runes.push({ mat: rune, orb, ring, base: 0, ph: 0 });
+    // ★ 2026-12-07 (v1.95) 제단 둘레 석판 8장 — 낮아서 밟고 다닐 수 있다(COLL 없음)
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.39;
+      const px = c.x + Math.cos(a) * 3.3, pz = c.z + Math.sin(a) * 3.3;
+      const plate = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('ruinPlate' + i, { width: 1.15, height: 0.07, depth: 0.85 }, scene),
+        i % 2 ? stone : moss, px, heightAt(px, pz) + 0.035, pz);
+      plate.rotation.y = a + Math.PI / 2 + rr2(-0.2, 0.2);
+      plate.rotation.z = rr2(-0.05, 0.05);
+    }
+    // ★ v1.95 반쯤 무너진 아치 입구 — 오솔길이 기둥 원형(r 9.5)에 «들어가는» 지점에 정확히 세운다
+    const arch = outerPathEntry(c, 9.5);
+    if (arch) {
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1.8 : -1.8;
+        const px = arch.x + arch.vx * s, pz = arch.z + arch.vz * s;
+        const py = heightAt(px, pz);
+        const h = 4.4 + rr2(0, 0.8);
+        const m = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('ruinArch' + i, { height: h, diameterTop: 0.7, diameterBottom: 0.85, tessellation: 10 }, scene),
+          stone, px, py + h / 2, pz);
+        m.rotation.z = rr2(-0.05, 0.05);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('ruinArchBase' + i, { width: 1.25, height: 0.34, depth: 1.25 }, scene), moss, px, py + 0.17, pz);
+        COLL.push({ x: px, z: pz, r: 0.6 });
+      }
+      // 무너진 인방(들보) — 한쪽 기둥에 기대어 반쯤 남았다
+      const lx = arch.x + arch.vx * 1.42, lz = arch.z + arch.vz * 1.42;
+      const lintel = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('ruinLintel', { width: 0.6, height: 3.4, depth: 0.55 }, scene),
+        stone, lx, heightAt(lx, lz) + 1.35, lz);
+      lintel.rotation.y = Math.atan2(arch.vx, arch.vz);
+      lintel.rotation.z = 0.34;
+      COLL.push({ x: lx, z: lz, r: 0.5 });
+    }
+    // ★ v1.95 표지석 2기 — 아치에서 바깓쪽 오솔길을 따라(«유적은 이쪽» 안내하는 돌비, 룬 점만 살짝 발광)
+    if (arch) [{ d: 5.5, s: -1.4 }, { d: 10.5, s: 1.4 }].forEach((q, i) => {
+      const px = arch.x - arch.ix * q.d + arch.vx * q.s, pz = arch.z - arch.iz * q.d + arch.vz * q.s;
+      if (nearOuterPath(px, pz, 1.3)) return;      // 길 한가운데는 비켜 놓는다
+      const py = heightAt(px, pz);
+      const st = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('ruinStele' + i, { width: 0.55, height: 1.35, depth: 0.32 }, scene),
+        stone, px, py + 0.68, pz);
+      st.rotation.y = Math.atan2(arch.ix, arch.iz) + Math.PI / 2 + rr2(-0.12, 0.12);
+      outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('ruinSteleDot' + i, { width: 0.2, height: 0.2, depth: 0.2 }, scene),
+        rune, px, py + 1.46, pz);
+      COLL.push({ x: px, z: pz, r: 0.35 });
+    });
+    // 흩어진 돌조각 + 이끼 바위
+    for (let i = 0; i < 16; i++) {
+      const a = rr2(0, 6.28), d = rr2(3, 15);
+      const px = c.x + Math.cos(a) * d, pz = c.z + Math.sin(a) * d;
+      if (blockReason(px, pz)) continue;
+      if (rr2(0, 1) < 0.45) {
+        spawn('rockMoss', px, pz, rr2(0.6, 1.2), rr2(0, 6.28), { shadow: false, yOff: -0.1 });
+      } else {
+        const b = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('ruinRubble' + i, { width: rr2(0.5, 1.0), height: rr2(0.3, 0.55), depth: rr2(0.5, 0.9) }, scene),
+          i % 2 ? stone : moss, px, heightAt(px, pz) + 0.14, pz);
+        b.rotation.y = rr2(0, 6.28); b.rotation.z = rr2(-0.2, 0.2);
+        COLL.push({ x: px, z: pz, r: 0.42 });
+      }
+    }
+  }
+
+  // ② 숲의 심장 — 거목 1그루(스케일 2.6) + 통나무 의자 6 + 그루터기 3 + 등롱 2 + 링 바위
+  //   ★ 2026-12-07 (v1.95) 정밀화 — 곁나무 2그루(구도) · 발광 버섯 6충(청록 emissive, 라이트 아님) · 양치식물 8포기
+  function buildForestHeart(scene) {
+    const c = OUTER_SPOTS.forest;
+    const wrap = new BABYLON.TransformNode('sp_forest', scene);   // ★ v1.95 절차 소품 래퍼(자동 동결)
+    spawn('treeRound', c.x, c.z, 2.6, rr2(0, 6.28), { shadow: true });
+    // ★ v1.95 곁나무 2그루 — 거목을 감싸는 구도(링 바위 안쪽 10~11m, 그림자 on)
+    if (PROTO.treeRound2) spawn('treeRound2', c.x + Math.cos(2.4) * 10.6, c.z + Math.sin(2.4) * 10.6, 1.55, rr2(0, 6.28), { shadow: true });
+    if (PROTO.treeBirch) spawn('treeBirch', c.x + Math.cos(5.1) * 11.2, c.z + Math.sin(5.1) * 11.2, 1.6, rr2(0, 6.28), { shadow: true });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.4;
+      spawn('log', c.x + Math.cos(a) * 4.6, c.z + Math.sin(a) * 4.6, 1.25, a + Math.PI / 2, { shadow: true });
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = 1.1 + i * 2.1;
+      spawn('stump', c.x + Math.cos(a) * 7.2, c.z + Math.sin(a) * 7.2, 1.1, rr2(0, 6.28), { shadow: true });
+    }
+    makeVillageProp(scene, { x: c.x - 3.2, z: c.z + 3.6, kind: 'lantern' }, 'ol1');
+    makeVillageProp(scene, { x: c.x + 3.6, z: c.z - 3.0, kind: 'lantern' }, 'ol2');
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.9;
+      spawn('rockMoss', c.x + Math.cos(a) * 11.5, c.z + Math.sin(a) * 11.5, rr2(0.8, 1.3), rr2(0, 6.28), { shadow: false, yOff: -0.12 });
+    }
+    // ★ v1.95 발광 버섯 6충 — 통나무 의자 사이사이(작고 부드러운 청록 emissive + GlowLayer, 라이트 0개)
+    const mushStem = pbr(scene, 'fheartStem', '#d8cfc0', 0.92, 0);
+    const mushCap = emissiveMat(scene, 'fheartMush', '#9fe8c0', 0.72);
+    for (let i = 0; i < 6; i++) {
+      const a = rr2(0, 6.28), d = 3.4 + rr2(0, 2.6);
+      const px = c.x + Math.cos(a) * d, pz = c.z + Math.sin(a) * d;
+      if (nearOuterPath(px, pz, 2.2)) continue;
+      const y = heightAt(px, pz), s = 0.7 + rr2(0, 0.6);
+      const st = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateCylinder('fheartMush' + i + 'S', { diameter: 0.13 * s, height: 0.27 * s, tessellation: 6 }, scene),
+        mushStem, px, y + 0.135 * s, pz);
+      st.rotation.z = rr2(-0.12, 0.12);
+      const cap = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateSphere('fheartMush' + i + 'C', { diameter: 0.36 * s, segments: 8 }, scene),
+        mushCap, px, y + 0.27 * s, pz);
+      cap.scaling.y = 0.55;
+    }
+    // ★ v1.95 양치식물 8포기 — 의자 뒤쪽 반경 5~7.5m(기존 plant 소품 재사용, 인스턴스라 저렴)
+    const fernKinds = ['plant', 'plant2', 'plant3'].filter((k) => PROTO[k]);
+    if (fernKinds.length) for (let i = 0; i < 8; i++) {
+      const a = rr2(0, 6.28), d = 5 + rr2(0, 2.5);
+      const px = c.x + Math.cos(a) * d, pz = c.z + Math.sin(a) * d;
+      if (blockReason(px, pz) || nearOuterPath(px, pz, 1.6)) continue;
+      spawn(fernKinds[(rr2(0, fernKinds.length)) | 0], px, pz, rr2(0.7, 1.05), rr2(0, 6.28), { shadow: false });
+    }
+  }
+
+  // ③ 들판 풍차 언덕 — 풍차 2호(날개 회전 등록) + 우물 + 수레·건초·통 + 밭 울타리(남쪽에 문)
+  //   ★ 2026-12-07 (v1.95) 정밀화 — 밭 안 농작물 줄 · 허수아비 1 · 우물 곁 물통(전부 sp_mill 래퍼 + 자동 동결)
+  function buildWindmillHill(scene) {
+    const c = OUTER_SPOTS.mill;
+    const wrap = new BABYLON.TransformNode('sp_mill', scene);   // ★ v1.95 절차 소품 래퍼
+    if (PROTO.mill) {
+      const w = spawn('mill', c.x, c.z, 1.1, 0.9, { shadow: true });
+      if (w) {
+        const blade = w.getChildTransformNodes(false)
+          .find((n) => /mill_?blades/i.test(n.name) && !/primitive/i.test(n.name));
+        W.windmills.push(blade || null);   // update() 의 날개 회전 배열에 2호로 등록
+      }
+    }
+    if (PROTO.well) spawn('well', c.x + 9.5, c.z + 4.5, 1.0, 0.3, { shadow: true });
+    // ★ v1.95 우물 곁 물통 — 양동이 + 반원 손잡이(우물이 «쓰이는» 소품처럼 보이게)
+    {
+      const woodM = pbr(scene, 'millWood', '#6d4830', 0.88, 0);
+      const ironM = pbr(scene, 'millIron', '#3d4149', 0.55, 0.4);
+      const bx = c.x + 8.3, bz = c.z + 5.9, by = heightAt(bx, bz);
+      const bucket = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateCylinder('millBucket', { diameter: 0.3, height: 0.32, tessellation: 8 }, scene),
+        woodM, bx, by + 0.16, bz);
+      bucket.rotation.y = rr2(0, 6.28);
+      const bail = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateTorus('millBail', { diameter: 0.32, thickness: 0.035, tessellation: 12, arc: 0.55 }, scene),
+        ironM, bx, by + 0.36, bz);
+      bail.rotation.y = rr2(0, 6.28);
+      COLL.push({ x: bx, z: bz, r: 0.28 });
+    }
+    if (PROTO.cart) {
+      spawn('cart', c.x - 7.5, c.z + 6.5, 1.0, 0.4, { shadow: true });
+      spawn('cart', c.x + 5.5, c.z - 8.5, 0.9, -1.1, { shadow: true });
+    }
+    if (PROTO.hay) {
+      [[c.x + 12, c.z - 2], [c.x + 13.5, c.z + 1.5], [c.x + 11, c.z + 2.2], [c.x - 12, c.z - 4], [c.x - 10, c.z - 7]]
+        .forEach(([x, z]) => spawn('hay', x, z, rr2(0.85, 1.1), rr2(0, 6.28), { shadow: true }));
+    }
+    if (PROTO.barrel) [[c.x - 4.5, c.z + 7.5], [c.x - 5.3, c.z + 8.3]].forEach(([x, z]) => spawn('barrel', x, z, 1.0, rr2(0, 6.28), { shadow: true }));
+    if (PROTO.crate) spawn('crate', c.x + 7.8, c.z - 3.2, 1.0, 0.5, { shadow: true });
+    if (PROTO.fence) {
+      // 마을 농장 fenceRect 와 같은 규칙(SEGS 선분 충돌) — 동쪽 밭, 남쪽 가운데 4.7m 문
+      const x0 = c.x + 14, z0 = c.z - 9, x1 = c.x + 30, z1 = c.z + 9, step = 2.35;
+      for (let x = x0; x <= x1; x += step) {
+        spawn('fence', x, z0, 1.0, 0, { shadow: true });
+        if (x <= c.x + 19.5 || x >= c.x + 24.5) spawn('fence', x, z1, 1.0, 0, { shadow: true });
+      }
+      for (let z = z0; z <= z1; z += step) {
+        spawn('fence', x0, z, 1.0, Math.PI / 2, { shadow: true });
+        spawn('fence', x1, z, 1.0, Math.PI / 2, { shadow: true });
+      }
+      // ★ v1.95 밭 농작물 — 울타리 안 두둑줄(기존 plant 소품 재사용, 인스턴스라 저렴). 남쪽 문 앞은 비켜
+      const cropKinds = ['plant3', 'plant'].filter((k) => PROTO[k]);
+      if (cropKinds.length) {
+        for (let gx = x0 + 1.6; gx <= x1 - 1.6; gx += 2.1) {
+          for (let gz = z0 + 1.7; gz <= z1 - 1.7; gz += 2.0) {
+            if (gx > c.x + 19 && gx < c.x + 25 && gz > z1 - 3.6) continue;   // 문 앞 출입길
+            if (blockReason(gx, gz)) continue;
+            spawn(cropKinds[(rr2(0, cropKinds.length)) | 0], gx, gz, rr2(0.8, 1.15), rr2(0, 6.28), { shadow: false });
+          }
+        }
+      }
+      // ★ v1.95 허수아비 — 밭 한가운데(십자 목각 + 짚몸 + 밀짚모자)
+      {
+        const woodM = pbr(scene, 'millWood2', '#6d4830', 0.88, 0);
+        const straw = pbr(scene, 'millStraw', '#c9a86a', 0.95, 0);
+        const sack = pbr(scene, 'millSack', '#b8a27c', 0.95, 0);
+        const scx = c.x + 22, scz = c.z - 3, sy = heightAt(scx, scz);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('millCrowPole', { height: 2.2, diameter: 0.12, tessellation: 6 }, scene),
+          woodM, scx, sy + 1.1, scz);
+        const arm = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('millCrowArm', { height: 1.5, diameter: 0.09, tessellation: 6 }, scene),
+          woodM, scx, sy + 1.48, scz);
+        arm.rotation.z = Math.PI / 2;
+        arm.rotation.y = rr2(0, 6.28);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('millCrowBody', { width: 0.62, height: 0.7, depth: 0.42 }, scene),
+          straw, scx, sy + 1.12, scz);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateSphere('millCrowHead', { diameter: 0.34, segments: 8 }, scene),
+          sack, scx, sy + 1.75, scz);
+        const hat = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('millCrowHat', { diameterTop: 0.06, diameterBottom: 0.62, height: 0.3, tessellation: 10 }, scene),
+          straw, scx, sy + 1.98, scz);
+        hat.rotation.z = rr2(-0.1, 0.1);
+        COLL.push({ x: scx, z: scz, r: 0.4 });
+      }
+    }
+  }
+
+  // ④ 꽃 언덕 — 정자 + 분수 + 벤치 + 등롱 2 + 꽃밭(≤220) + 열매 덤불(≤36)
+  //   ★ 2026-12-07 (v1.95) 정밀화 — 오솔길 입구에 꽃 아치(목주 2 + 보 + 꽃등 7) + 벤치 곁 화분 2(꽃 소품 얹기)
+  function buildFlowerHill(scene) {
+    const c = OUTER_SPOTS.flower;
+    const wrap = new BABYLON.TransformNode('sp_flower', scene);   // ★ v1.95 절차 소품 래퍼
+    if (PROTO.gazebo) spawn('gazebo', c.x, c.z, 1.05, 0.3, { shadow: true });
+    makeVillageProp(scene, { x: c.x + 9.5, z: c.z - 3.5, kind: 'fountain' }, 'of1');
+    if (PROTO.bench) {
+      spawn('bench', c.x - 4.5, c.z + 3.5, 1.0, 1.2, { shadow: true });
+      spawn('bench', c.x + 4.8, c.z + 3.2, 1.0, -1.2, { shadow: true });
+    }
+    makeVillageProp(scene, { x: c.x - 8.5, z: c.z - 5.5, kind: 'lantern' }, 'ol3');
+    makeVillageProp(scene, { x: c.x + 8.2, z: c.z + 6.5, kind: 'lantern' }, 'ol4');
+    // ★ v1.95 꽃 아치 — 오솔길이 꽃밭(r 13)에 들어가는 지점(두 기둥 + 보 + 꽃등). 라이트 0, emissive 만
+    {
+      const ent = outerPathEntry(c, 13);
+      if (ent) {
+        const woodM = pbr(scene, 'flowerWood', '#6d4830', 0.88, 0);
+        const petal = emissiveMat(scene, 'flowerPetal', '#ffb3d2', 0.85);
+        [ -1.55, 1.55 ].forEach((s, i) => {
+          const px = ent.x + ent.vx * s, pz = ent.z + ent.vz * s;
+          const py = heightAt(px, pz);
+          const m = outerPut(scene, wrap,
+            BABYLON.MeshBuilder.CreateCylinder('fhArchPole' + i, { height: 2.15, diameter: 0.14, tessellation: 7 }, scene),
+            woodM, px, py + 1.07, pz);
+          m.rotation.z = rr2(-0.04, 0.04);
+          COLL.push({ x: px, z: pz, r: 0.3 });
+        });
+        const bx = ent.x, bz = ent.z;
+        const beam = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('fhArchBeam', { width: 3.6, height: 0.16, depth: 0.16 }, scene),
+          woodM, bx, heightAt(bx, bz) + 2.16, bz);
+        beam.rotation.y = Math.atan2(ent.vx, ent.vz) - Math.PI / 2;   // 보의 긴 변이 길을 건너게
+        for (let k = -3; k <= 3; k++) {
+          const s = k * 0.46;
+          const px = bx + ent.vx * s, pz = bz + ent.vz * s;
+          outerPut(scene, wrap,
+            BABYLON.MeshBuilder.CreateSphere('fhArchBloom' + (k + 3), { diameter: 0.24, segments: 7 }, scene),
+            petal, px, heightAt(px, pz) + 2.38, pz);
+        }
+      }
+    }
+    // ★ v1.95 화분 2개 — 벤치 곁(테라코타 화분 + 기존 flowers 소품을 얹음)
+    if (PROTO.flowers) {
+      const potM = pbr(scene, 'flowerPot', '#b5674d', 0.92, 0);
+      [[c.x - 5.6, c.z + 4.4], [c.x + 5.9, c.z + 4.1]].forEach((q, i) => {
+        const py = heightAt(q[0], q[1]);
+        outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('fhPot' + i, { diameterTop: 0.52, diameterBottom: 0.4, height: 0.44, tessellation: 9 }, scene),
+          potM, q[0], py + 0.22, q[1]);
+        spawn('flowers', q[0], q[1], 0.9, rr2(0, 6.28), { shadow: false, yOff: 0.5 });
+        COLL.push({ x: q[0], z: q[1], r: 0.34 });
+      });
+    }
+    for (let i = 0; i < 220; i++) {
+      const a = rr2(0, 6.28), d = 4 + Math.sqrt(rnd2()) * 15;
+      const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+      if (heightAt(x, z) < WATER_Y + 0.4 || blockReason(x, z) || nearOuterPath(x, z, 1.6)) continue;
+      spawn('flowers', x, z, rr2(0.6, 1.15), rr2(0, 6.28), { shadow: false });
+    }
+    for (let i = 0; i < 36; i++) {
+      const a = rr2(0, 6.28), d = 9 + rr2(0, 16);
+      const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+      if (blockReason(x, z) || nearOuterPath(x, z, 2.2)) continue;
+      spawn(rnd2() < 0.5 ? 'bushBerry' : 'bushBerry2', x, z, rr2(0.8, 1.3), rr2(0, 6.28), { shadow: false });
+    }
+  }
+
+  // ⑤ 언덕 전망대 — heightAt 의 +8.5m 언덕 꼭대기. 낮은 돌담(12칸·입구 2칸) + 망원경 + 벤치 + 깃발 + 등롱
+  //   ★ 2026-12-07 (v1.95) 정밀화 — 담 상부 마룻돌 10 + 담 안쪽 깃발 줄(5각) + 담 밖 돌무덤(4장)
+  function buildHillLookout(scene) {
+    const c = OUTER_SPOTS.hill;
+    const stone = outerStoneMat(scene, 'hillStone', '#a9a18f', 'hillStrata', 23);
+    const wood = pbr(scene, 'hillWood', '#6d4830', 0.88, 0);
+    wood.albedoTexture = woodTexture(scene, 'hillWoodTex', true);   // woodTexture 는 seed 를 저장·복원한다
+    const iron = pbr(scene, 'hillIron', '#3d4149', 0.55, 0.4);
+    const wrap = new BABYLON.TransformNode('sp_hilllook', scene);
+    const y0 = heightAt(c.x, c.z);
+    // 돌담 — 반경 6.5, 길이 오는 쪽(북동쪽 300°·330° 두 칸) 을 비워 입구로 삼는다. 충돌은 울타리처럼 선분
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      if (i === 10 || i === 11) continue;
+      const px = c.x + Math.cos(a) * 6.5, pz = c.z + Math.sin(a) * 6.5;
+      const y = heightAt(px, pz);
+      const seg = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('hlWall' + i, { width: 3.5, height: 0.9, depth: 0.55 }, scene), stone, px, y + 0.42, pz);
+      seg.rotation.y = Math.PI / 2 - a;   // 상자의 긴 변이 원의 접선 방향
+      // ★ v1.95 마룻돌 — 담 상부에 한 단 더 얹은 널찍한 돌(가장자리가 단정해 보인다)
+      const cap = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('hlCap' + i, { width: 3.3, height: 0.16, depth: 0.62 }, scene),
+        i % 2 ? stone : stone, px, y + 0.95, pz);
+      cap.rotation.y = seg.rotation.y + rr2(-0.03, 0.03);
+      const tx = -Math.sin(a), tz = Math.cos(a);
+      SEGS.push({ x1: px - tx * 1.7, z1: pz - tz * 1.7, x2: px + tx * 1.7, z2: pz + tz * 1.7, r: 0.42 });
+    }
+    // 망원경 — 세 발 다리(바깥로 벌어짐) + 경통(마을 쪽을 20° 올려봄)
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      const leg = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateCylinder('hlLeg' + i, { height: 1.3, diameter: 0.08, tessellation: 6 }, scene),
+        wood, c.x + Math.cos(a) * 0.38, y0 + 0.62, c.z + Math.sin(a) * 0.38);
+      leg.rotation.z = 0.3 * Math.cos(a); leg.rotation.x = -0.3 * Math.sin(a);
+    }
+    const tube = outerPut(scene, wrap,
+      BABYLON.MeshBuilder.CreateCylinder('hlTube', { height: 1.4, diameterTop: 0.14, diameterBottom: 0.2, tessellation: 10 }, scene),
+      iron, c.x, y0 + 1.42, c.z);
+    tube.rotation.x = Math.PI / 2 - 0.35;
+    tube.rotation.y = Math.atan2(-c.x, -c.z);
+    COLL.push({ x: c.x, z: c.z, r: 0.6 });
+    if (PROTO.bench) {
+      spawn('bench', c.x - 2.6, c.z + 1.6, 1.0, 2.3, { shadow: true });
+      spawn('bench', c.x + 1.4, c.z + 2.6, 1.0, 2.9, { shadow: true });
+    }
+    makeVillageProp(scene, { x: c.x - 4.2, z: c.z - 1.5, kind: 'banner' }, 'oh1');
+    makeVillageProp(scene, { x: c.x + 3.9, z: c.z - 3.9, kind: 'lantern' }, 'ol5');
+    // ★ 2026-12-07 (v1.95) 깃발 줄 — 담 안쪽 두 말뚝 사이 삼각기 5면(축제 분위기, 바람 애니메이션 없이 정적으로)
+    {
+      const red = pbr(scene, 'hlBuntRed', '#c23b46', 0.9, 0);
+      const cream = pbr(scene, 'hlBuntCream', '#efe6cf', 0.9, 0);
+      [ -2.4, 2.4 ].forEach((s, i) => {
+        const px = c.x + s, pz = c.z + 2.3, py = heightAt(px, pz);
+        const pole = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateCylinder('hlBuntPole' + i, { height: 2.6, diameter: 0.09, tessellation: 6 }, scene),
+          wood, px, py + 1.3, pz);
+        pole.rotation.z = rr2(-0.04, 0.04);
+        COLL.push({ x: px, z: pz, r: 0.22 });
+      });
+      const rope = outerPut(scene, wrap,
+        BABYLON.MeshBuilder.CreateBox('hlBuntRope', { width: 4.9, height: 0.035, depth: 0.035 }, scene),
+        iron, c.x, y0 + 2.32, c.z + 2.3);
+      for (let k = 0; k < 5; k++) {
+        const px = c.x - 1.9 + k * 0.95;
+        const flag = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateDisc('hlBunt' + k, { radius: 0.26, tessellation: 3, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene),
+          k % 2 ? cream : red, px, y0 + 2.1, c.z + 2.3);
+        flag.rotation.z = -Math.PI / 2;   // 세모 꼭짓점이 아래를 향하게
+        flag.rotation.y = rr2(-0.08, 0.08);
+      }
+    }
+    // ★ v1.95 돌무덤(카언) — 담 밖 북서쪽, 돌 4장을 큰 것부터 쌓았다
+    {
+      const kx = c.x - 6.2, kz = c.z - 6.4, ky = heightAt(kx, kz);
+      [[0.95, 0.3], [0.75, 0.25], [0.55, 0.22], [0.38, 0.18]].forEach((q, i) => {
+        const m = outerPut(scene, wrap,
+          BABYLON.MeshBuilder.CreateBox('hlCairn' + i, { width: q[0], height: q[1], depth: q[0] * 0.85 }, scene),
+          i % 2 ? stone : stone, kx, ky + q[1] / 2 + [0, 0.3, 0.55, 0.77][i], kz);
+        m.rotation.y = rr2(0, 6.28);
+      });
+      COLL.push({ x: kx, z: kz, r: 0.55 });
+    }
+  }
+
+  // 바깥 나무 — 큰 나무(≥1.25) 만 그림자 패스에 남긴다. spawnInstanced 는 스케일≥0.9 멘 투영체로 자동 등록하므로
+  //   나머지는 여기서 빼 프레임당 드로우콜 증가를 억제한다(마을 안쪽 나무의 규칙은 그대로).
+  function outerTree(kind, x, z, s) {
+    const w = spawn(kind, x, z, s, rr2(0, 6.28), { shadow: s >= 1.25 });
+    if (w && s < 1.25 && W.shadow) {
+      w.getChildMeshes(false).forEach((m) => {
+        m.castShadow = false;
+        try { W.shadow.removeShadowCaster(m, true); } catch (e) { }
+      });
+    }
+    return w;
+  }
+
+  // 바깥 고리 식생 — 나무 520(고르게) + 숲의 심장 주변 120(빽빽하게) + 덤불 240 + 바위 150 + 잔디 420 + 꽃 200 + 풀 40 + 통나무 50
+  function scatterOuter(scene) {
+    const R0 = 64, R1 = EDGE_R - 3;      // 경계 선(112) 에서 3m 안쪽까지만 심는다
+    const treeKinds = ['treePine', 'treePine', 'treeRound', 'treeRound', 'treeBirch', 'treeWillow',
+      'treeRound3', 'treeRound4', 'treeRound5', 'treeBirch2', 'treePine3', 'treeWillow2', 'treePine']
+      .filter((k) => PROTO[k]);
+    const free = (x, z, pathW, spotExtra) => heightAt(x, z) >= WATER_Y + 0.35 &&
+      !nearOuterPath(x, z, pathW) && !nearOuterSpot(x, z, spotExtra) && !blockReason(x, z);
+    if (treeKinds.length) {
+      let placed = 0, guard = 0;
+      while (placed < 520 && guard++ < 20000) {
+        const a = rnd2() * Math.PI * 2, r = R0 + Math.pow(rnd2(), 0.85) * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 3.0, 0)) continue;
+        outerTree(treeKinds[(rnd2() * treeKinds.length) | 0], x, z, rr2(0.95, 1.8));
+        placed++;
+      }
+      const f = OUTER_SPOTS.forest;
+      placed = 0; guard = 0;
+      while (placed < 120 && guard++ < 8000) {
+        const a = rnd2() * Math.PI * 2, d = 18 + rnd2() * 16;
+        const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
+        if (!free(x, z, 3.0, 0)) continue;
+        outerTree(treeKinds[(rnd2() * treeKinds.length) | 0], x, z, rr2(1.0, 1.9));
+        placed++;
+      }
+    }
+    const bushPool = ['bush1', 'bush2', 'bushBerry', 'bushBerry2'].filter((k) => PROTO[k]);
+    if (bushPool.length) {
+      for (let i = 0, placed = 0; i < 900 && placed < 240; i++) {
+        const a = rnd2() * Math.PI * 2, r = R0 + rnd2() * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 2.2, 0)) continue;
+        spawn(bushPool[(rnd2() * bushPool.length) | 0], x, z, rr2(0.7, 1.5), rr2(0, 6.28), { shadow: false });
+        placed++;
+      }
+    }
+    const rockPool = ['rock', 'rock2', 'rock3', 'rock4', 'rockMoss', 'rockMoss2'].filter((k) => PROTO[k]);
+    if (rockPool.length) {
+      for (let i = 0, placed = 0; i < 600 && placed < 150; i++) {
+        const a = rnd2() * Math.PI * 2, r = R0 + Math.pow(rnd2(), 0.8) * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 2.2, 0)) continue;
+        spawn(rockPool[(rnd2() * rockPool.length) | 0], x, z, rr2(0.5, 1.25), rr2(0, 6.28), { shadow: false, yOff: -0.12 });
+        placed++;
+      }
+    }
+    // 잔디 — buildRest 의 commitThinGrass «전» 이라 thinInstance 버퍼로 모인다(드로우콜 1~3 그대로)
+    const grassPool = ['grass', 'grass2', 'grassShort'].filter((k) => PROTO[k]);
+    if (grassPool.length) {
+      for (let i = 0, placed = 0; i < 1400 && placed < 420; i++) {
+        const a = rnd2() * Math.PI * 2, r = R0 + rnd2() * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 1.5, 0)) continue;
+        spawn(grassPool[(rnd2() * grassPool.length) | 0], x, z, rr2(0.7, 1.5), rr2(0, 6.28), { shadow: false });
+        placed++;
+      }
+    }
+    if (PROTO.flowers) {
+      for (let i = 0, placed = 0; i < 700 && placed < 200; i++) {
+        const a = rnd2() * Math.PI * 2, r = R0 + rnd2() * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 1.8, 0)) continue;
+        spawn('flowers', x, z, rr2(0.6, 1.1), rr2(0, 6.28), { shadow: false });
+        placed++;
+      }
+    }
+    const plantPool = ['plant', 'plant2', 'plant3'].filter((k) => PROTO[k]);
+    if (plantPool.length) {
+      for (let i = 0, placed = 0; i < 200 && placed < 40; i++) {
+        const a = rnd2() * Math.PI * 2, r = R0 + rnd2() * (R1 - R0);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (!free(x, z, 1.8, 0)) continue;
+        spawn(plantPool[(rnd2() * plantPool.length) | 0], x, z, rr2(0.45, 0.8), rr2(0, 6.28), { shadow: false });
+        placed++;
+      }
+    }
+    for (let i = 0, placed = 0; i < 250 && placed < 50; i++) {
+      const a = rnd2() * Math.PI * 2, r = R0 + rnd2() * (R1 - R0);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (!free(x, z, 2.2, 0)) continue;
+      spawn(rnd2() < 0.5 ? 'stump' : 'log', x, z, rr2(0.8, 1.3), rr2(0, 6.28), { shadow: false });
+      placed++;
+    }
+  }
+
+  function buildOuterRegions(scene) {
+    if (!W.outposts) W.outposts = { runes: [] };
+    clearOuterCorridor(scene);
+    buildRuins(scene);
+    buildForestHeart(scene);
+    buildWindmillHill(scene);
+    buildFlowerHill(scene);
+    buildHillLookout(scene);
+    scatterOuter(scene);
+  }
+
+  // 유적 룬 구슬 — 부유·선회·발광 펄스(메시 2개, 전 티어에서 동작 — 라이트 없음)
+  function updateOutposts(dt) {
+    const o = W.outposts;
+    if (!o || !o.runes || !o.runes.length) return;
+    for (let i = 0; i < o.runes.length; i++) {
+      const r = o.runes[i];
+      if (!r.orb || r.orb.isDisposed()) continue;
+      r.orb.position.y = r.base + Math.sin(W.t * 1.5 + r.ph) * 0.14;
+      r.orb.rotation.y += dt * 0.8;
+      r.ring.rotation.y += dt * 0.6;   // 기울어진 링이 천천히 세차 운동
+      r.mat.emissiveIntensity = 1.05 + Math.sin(W.t * 1.8 + r.ph) * 0.30;
+    }
   }
 
   // ────────────────────────── 초기화 ──────────────────────────
@@ -5598,7 +6274,7 @@
     cam.wheelDeltaPercentage = 0.018;
     cam.panningSensibility = 0;
     cam.inertia = 0.82;
-    cam.minZ = 0.4; cam.maxZ = 400;
+    cam.minZ = 0.4; cam.maxZ = 700;   // ★ v1.94 — 원경 능선(270) + 확장된 지도를 담도록 400→700
     cam.attachControl(canvas, true);
     W.cam = cam;
 
@@ -5670,6 +6346,9 @@
       // v1.33 부유섬은 장식이 많아 «한 섬이 실패해도» 나머지 월드가 살아있도록 개별 보호
       try { makeFloatingIsland(scene, -30, 18.0, -26, 1.15); } catch (e) { console.warn('[world] island A', e && e.message); }
       try { makeFloatingIsland(scene, 38, 21.0, -14, 0.95); } catch (e) { console.warn('[world] island B', e && e.message); }
+      // ★ 2026-12-07 (v1.94) 바깥 권역 — 거점 5곳 + 숲·꽃·바위·잔디. 반드시 commitThinGrass «전» 에
+      //   (잔디가 thinInstance 버퍼에 들어가야 드로우콜이 늘지 않는다). rnd2 전용이라 기존 배치 불변.
+      try { buildOuterRegions(scene); } catch (e) { console.warn('[world] outer regions', e && e.message); }
       // ★ 2026-11-21 (v1.73) 잔디 thinInstance 커밋 — 섬 위 잔디 spawn 이 모두 끝난 «직후» 1회.
       //   (loadVillage 등 이후 spawn 은 잔디를 안 찍으므로 안전. 커밋 뒤 spawn('grass') 은
       //    일반 instance 경로로 자동 회귀한다)
@@ -5689,9 +6368,13 @@
       // ★ 2026-11-20 (v1.71) 루미 NPC — 동기 빌드(await 없음)라 «씬 닫힘» 검사가 필요 없다.
       //   buildVillage 이후 호출되므로 COLL 이 차 있어 freeSpotNear 가 정확히 동작한다.
       try { initRumi(scene); } catch (e) { console.warn('[world] rumi npc', e && e.message); }
+      // ★ 2026-12-07 (v1.94) 바깥 오솔길 5개 — createPath 는 rnd() 를 쓰므로 «다른 배치가 전부 끝난 뒤» 에만 그린다
+      //   (이 뒤로 rnd() 를 쓰는 배치는 없다 → 기존 시퀀스 영향 0).
+      try { OUTER_PATHS.forEach((L) => createPath(scene, L.pts, L.w)); } catch (e) { console.warn('[world] outer paths', e && e.message); }
       // ★ 2026-11-21 (v1.73) L2/L3 마무리 — 마을 배치가 «완전히» 차오른 뒤의 증분 꾸미기.
       //   dressPaths/slopeRocks 는 nz 인덱스 노이즈만 쓰고 blockReason 으로 기존 배치를 침범하지 않는다.
       try { dressPaths(scene); } catch (e) { console.warn('[world] path dress', e && e.message); }
+      try { dressPaths(scene, OUTER_PATHS, 9000); } catch (e) { console.warn('[world] outer path dress', e && e.message); }   // ★ v1.94
       try { slopeRocks(scene); } catch (e) { console.warn('[world] slope rocks', e && e.message); }
       // ★ 2026-11-21 (v1.73) L4/L5 — PROTO 가 «전부» 로드된 뒤 바람 흔들림 재적용
       //   (applyWorldQuality 는 PROTO 로딩 «전» 에 불렸다 — 잔디·나무는 여기서 확보된다)
@@ -5887,6 +6570,7 @@
     W.sway = null; W.pillars = null; W.fish = null; W.butterflies = null;
     W.springFog = null; W.petals = null; W.prints = null; W.sparkle = null; W.rippleTex = null;
     W.bloomT = 0; W.dofT = 0; W.__lastInput = 0;
+    W.outposts = null;   // ★ v1.94 바깥 권역 룬 오브 — 메시는 씬 dispose 를 따라가고 참조만 끊는다
     // ★ 2026-11-21 (v1.74) 빛의 조각 + 빠른 이동 정리 — v1.69 수명 규율: 새 상태는 전부 닫는다.
     //   - 팁: 친구 팁 요소를 공유하므로 «원문구» 로 되돌리고 숨긴다(다음 입장 오염 방지).
     //   - 메뉴/페이드 DOM 은 #world-screen 소유(씬 dispose 와 무관) → 상태만 idle 로 되돌리고
@@ -6380,7 +7064,13 @@
     { id: 'light', label: '🗼 기억의 등대',  mark: questMarkFor('light'), pick: () => warpPoint(LIGHTHOUSE.x, LIGHTHOUSE.z, 4) },
     { id: 'vault', label: '🏮 별빛 저장고',  mark: () => '', pick: () => warpPoint(VAULT_SPOT.x, VAULT_SPOT.z) },
     { id: 'rumi',  label: '🤖 루미 (일과 중)', mark: rumiPlaceMark, pick: rumiPick },
-    { id: 'gate',  label: '🚪 마을 입구',    mark: () => '', pick: () => warpPoint(0, 12) }
+    { id: 'gate',  label: '🚪 마을 입구',    mark: () => '', pick: () => warpPoint(0, 12) },
+    // ★ 2026-12-07 (v1.94) 바깥 권역 5곳 — 기존 8곳 «뒤에» 추가(메뉴 순서 보존). 좌표는 OUTER_SPOTS 와 공유.
+    { id: 'ruins',  label: '🏛️ 고대 유적',     mark: () => '', pick: () => warpPoint(OUTER_SPOTS.ruins.x, OUTER_SPOTS.ruins.z + 3.2, 4) },
+    { id: 'forest', label: '🌳 숲의 심장',      mark: () => '', pick: () => warpPoint(OUTER_SPOTS.forest.x + 3.4, OUTER_SPOTS.forest.z + 3.4, 4) },
+    { id: 'omill',  label: '🌬️ 들판 풍차 언덕', mark: () => '', pick: () => warpPoint(OUTER_SPOTS.mill.x - 6.5, OUTER_SPOTS.mill.z + 5.5, 4) },
+    { id: 'flower', label: '🌸 꽃 언덕',        mark: () => '', pick: () => warpPoint(OUTER_SPOTS.flower.x + 1.5, OUTER_SPOTS.flower.z + 7.5, 4) },
+    { id: 'hill',   label: '🔭 언덕 전망대',     mark: () => '', pick: () => warpPoint(OUTER_SPOTS.hill.x, OUTER_SPOTS.hill.z + 3.2, 3) }
   ];
 
   function initWarpUI() {
@@ -6413,7 +7103,7 @@
       '<span class="wq-chip">🧭 빠른 이동</span>' +
       '<button type="button" id="warp-close" class="wq-x" title="닫기">✕</button>' +
       '</div><p class="wq-q" style="margin:2px 0 12px">어디로 갈까?</p>' +
-      '<div class="wq-opts" id="warp-opts"></div></div>';
+      '<div class="wq-opts" id="warp-opts" style="max-height:min(54vh,440px);overflow-y:auto;padding-right:2px"></div></div>';
     screen.appendChild(menu);
     menu.addEventListener('click', (e) => { if (e.target && e.target.id === 'world-warp') closeWarpMenu(); });
     $('#warp-close')?.addEventListener('click', closeWarpMenu);

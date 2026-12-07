@@ -3,6 +3,8 @@
 //  · 같은 원정(판)을 3D 로 걸어 다니며 진행한다. 규칙은 전부 서버 · 2D 와 같다(Expedition API).
 //  · world.js(대세계)와 별도 엔진 · 씬. 열 때 만들고 닫을 때 dispose 한다.
 //  · 의존: window.Expedition (expedition.js), window.BABYLON (CDN), assets/robot-expressive.glb.
+//  · ★ 2026-12-07 (v1.95) 씬 정밀화 — 태양 원반 · 젖은 모래 · 나무 색 변형 · 모닥불 돌레/침낭 ·
+//    제단 공양 그릇 · 시련 모서리 기둥 · 몬스터 배 무늬 · 발밑 고리 숨결 (구조·규칙·조작 불변)
 // ============================================================
 (function () {
   'use strict';
@@ -86,6 +88,7 @@
     campFx: [], flag: null, fallback: null, debrisSpin: null, dotTex: null,
     seaTex: null, seaGlint: null, foamMat: null, terrain: null,
     deco: [], clouds: [], grassTex: null,
+    pring: null, sunDisc: null, sunTex: null,        // ★ v1.95 발밑 고리 · 태양 원반
   };
 
   function toast(msg) { if (typeof window.toast === 'function') window.toast(msg); }
@@ -212,6 +215,36 @@
     }
     I.glow = new B.GlowLayer('isl_glow', I.scene, { mainTextureRatio: LOW ? 0.25 : 0.5 });
     I.glow.intensity = 0.6;
+    // ★ 2026-12-07 (v1.95) 태양 원반 — 주광이 오는 방향(40,70,-30) 하늘에 부드러운 발광 디스크.
+//    라이트가 아니라 emissive+opacityTexture 이라 조명 예산과 무관(라이트 3개 그대로).
+    try {
+      const st = new B.DynamicTexture('isl_sunTex', { width: 128, height: 128 }, I.scene, true);
+      const sc2 = st.getContext();
+      const sg = sc2.createRadialGradient(64, 64, 6, 64, 64, 64);
+      sg.addColorStop(0, 'rgba(255,252,240,1)');
+      sg.addColorStop(0.35, 'rgba(255,248,222,0.95)');
+      sg.addColorStop(0.7, 'rgba(255,238,190,0.32)');
+      sg.addColorStop(1, 'rgba(255,238,190,0)');
+      sc2.fillStyle = sg; sc2.fillRect(0, 0, 128, 128);
+      st.update(); st.hasAlpha = true;
+      I.sunTex = st;
+      const smat = new B.StandardMaterial('isl_sunMat', I.scene);
+      smat.disableLighting = true;
+      smat.emissiveColor = new B.Color3(1, 0.98, 0.9);
+      smat.diffuseColor = new B.Color3(0, 0, 0);
+      smat.specularColor = new B.Color3(0, 0, 0);
+      smat.opacityTexture = st;
+      I.mats.sun = smat;
+      const disc = B.MeshBuilder.CreateDisc('isl_sun', { radius: 15, tessellation: 32 }, I.scene);
+      // ★ 낮게(약 13°) — 지면 궤도 카메라(beta 상한 1.47) 로 하늘에 실제로 보이는 높이(수평선 위 아침Sun)
+      disc.position = new B.Vector3(40, 12, -30).normalize().scale(268);
+      disc.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+      disc.material = smat;
+      disc.isPickable = false;
+      disc.applyFog = false;
+      I.sunDisc = disc;
+      glowAdd(disc);
+    } catch (e) { /* 태양이 없어도 씬은 계속 */ }
   }
 
   // 점 (px,pz) 에서 선분 (a→b) 까지의 거리
@@ -229,6 +262,7 @@
       return [g, g * 0.98, g * 0.95];
     }
     if (ring.kind === 'sand') return [0.93, 0.85, 0.62];
+    if (ring.kind === 'wetsand') return [0.78, 0.68, 0.50];   // ★ v1.95 물가 바로 위 젖은 모래(한 톤 어둡게)
     const SHADE = [0.34, 0.60, 0.30], SUN = [0.55, 0.80, 0.38], DRY = [0.78, 0.76, 0.50];
     const n = 0.5 + 0.25 * Math.sin(x * 0.19 + I.seed * 0.01) + 0.25 * Math.cos(z * 0.23 - x * 0.07);
     let c = lerp3(SHADE, SUN, Math.min(1, Math.max(0, n)));
@@ -256,7 +290,7 @@
     ctx.fillRect(0, 0, S, S);
     const rng = rngLocal(0x6a55);
     const wrap = (fn) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) fn(ox, oy); };
-    for (let i = 0; i < 90; i++) {                     // 큰 얼룩(밝은 곳 / 그늘진 곳)
+    for (let i = 0; i < 120; i++) {                     // 큰 얼룩(밝은 곳 / 그늘진 곳) — ★ v1.95 90→120
       const x = rng() * S, y = rng() * S, r = 10 + rng() * 26, dark = rng() < 0.5;
       wrap((ox, oy) => {
         const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
@@ -266,7 +300,7 @@
         ctx.beginPath(); ctx.arc(x + ox, y + oy, r, 0, 6.283); ctx.fill();
       });
     }
-    for (let i = 0; i < 900; i++) {                    // 짧은 풀 결
+    for (let i = 0; i < 1500; i++) {                   // 짧은 풀 결 — ★ v1.95 900→1500(텍스처 1회 비용)
       const x = rng() * S, y = rng() * S, l = 3 + rng() * 5, a = -1.57 + (rng() - 0.5) * 0.9;
       ctx.strokeStyle = rng() < 0.5 ? 'rgba(86,128,78,0.24)' : 'rgba(255,255,214,0.22)';
       ctx.lineWidth = 1;
@@ -289,6 +323,7 @@
       rings.push({ r: (th) => rimR(th) * Math.max(t, 0.002), y: () => 0, kind: 'grass', t });
     }
     rings.push({ r: (th) => rimR(th) + sandW(th) * 0.5, y: () => -0.10, kind: 'sand', t: 1 });
+    rings.push({ r: (th) => rimR(th) + sandW(th) * 0.86, y: () => -0.28, kind: 'wetsand', t: 1 });   // ★ v1.95 젖은 모래 띠
     rings.push({ r: (th) => rimR(th) + sandW(th), y: () => -0.38, kind: 'sand', t: 1 });
     rings.push({ r: (th) => rimR(th) + sandW(th) + 0.3, y: (th) => -1.1 + 0.25 * Math.sin(7 * th), kind: 'rock', t: 1 });
     rings.push({ r: (th) => rimR(th) + sandW(th) + 0.8, y: () => -2.6, kind: 'rock', t: 1 });
@@ -618,40 +653,54 @@
       return out;
     };
     const BARK = [0.42, 0.30, 0.20], LEAF_A = [0.28, 0.62, 0.30], LEAF_B = [0.38, 0.72, 0.34];
-    // 둥근 활엽수: 줄기 + 잎 덩어리 3개
+    const LEAF_C = [0.45, 0.66, 0.24], LEAF_D = [0.55, 0.75, 0.30];   // ★ v1.95 두 번째 색 변형(황록) — 같은 나무라도 개체색이 달라 숲이 풍부해 보인다
+    // 둥근 활엽수: 줄기 + 잎 덩어리 3개 — ★ v1.95 색 변형 2종을 반반씩 심는다(메시 2개 추가, 드로우콜 +2)
     {
-      const trunk = B.MeshBuilder.CreateCylinder('isl_tr1', { diameterTop: 0.26, diameterBottom: 0.38, height: 1.7, tessellation: 7 }, I.scene);
-      trunk.position.y = 0.85;
-      const l1 = B.MeshBuilder.CreateSphere('isl_l1', { diameter: 2.0, segments: 6 }, I.scene); l1.position.set(0, 2.4, 0);
-      const l2 = B.MeshBuilder.CreateSphere('isl_l2', { diameter: 1.5, segments: 6 }, I.scene); l2.position.set(0.65, 2.0, 0.3);
-      const l3 = B.MeshBuilder.CreateSphere('isl_l3', { diameter: 1.4, segments: 6 }, I.scene); l3.position.set(-0.6, 2.1, -0.35);
-      const tree = paintMerge('isl_treeRound', [
-        { mesh: trunk, color: BARK }, { mesh: l1, color: LEAF_A }, { mesh: l2, color: LEAF_B }, { mesh: l3, color: LEAF_B },
-      ]);
-      thin(tree, sampleWide(17, 36.5, LOW ? 10 : 22), 0);
-      if (I.shadow) I.shadow.addShadowCaster(tree, false);
+      const mkTree = (name, la, lb) => {
+        const trunk = B.MeshBuilder.CreateCylinder(name + 'Tr', { diameterTop: 0.26, diameterBottom: 0.38, height: 1.7, tessellation: 7 }, I.scene);
+        trunk.position.y = 0.85;
+        const l1 = B.MeshBuilder.CreateSphere(name + 'L1', { diameter: 2.0, segments: 6 }, I.scene); l1.position.set(0, 2.4, 0);
+        const l2 = B.MeshBuilder.CreateSphere(name + 'L2', { diameter: 1.5, segments: 6 }, I.scene); l2.position.set(0.65, 2.0, 0.3);
+        const l3 = B.MeshBuilder.CreateSphere(name + 'L3', { diameter: 1.4, segments: 6 }, I.scene); l3.position.set(-0.6, 2.1, -0.35);
+        return paintMerge(name, [
+          { mesh: trunk, color: BARK }, { mesh: l1, color: la }, { mesh: l2, color: lb }, { mesh: l3, color: lb },
+        ]);
+      };
+      const spots = sampleWide(17, 36.5, LOW ? 10 : 22);
+      const treeA = mkTree('isl_treeRound', LEAF_A, LEAF_B);
+      const treeB = mkTree('isl_treeRound2', LEAF_C, LEAF_D);
+      thin(treeA, spots.filter((_, i) => i % 2 === 0), 0);
+      thin(treeB, spots.filter((_, i) => i % 2 === 1), 0);
+      if (I.shadow) { I.shadow.addShadowCaster(treeA, false); I.shadow.addShadowCaster(treeB, false); }
     }
-    // 야자나무: 살짝 휜 줄기 + 부채 잎 6장
+    // 야자나무: 살짝 휜 줄기 + 부채 잎 7장 — ★ v1.95 색 변형 2종 반반(황록 잎)
     {
-      const seg1 = B.MeshBuilder.CreateCylinder('isl_ps1', { diameterTop: 0.20, diameterBottom: 0.28, height: 1.5, tessellation: 6 }, I.scene);
-      seg1.position.y = 0.75;
-      const seg2 = B.MeshBuilder.CreateCylinder('isl_ps2', { diameterTop: 0.16, diameterBottom: 0.20, height: 1.5, tessellation: 6 }, I.scene);
-      seg2.position.set(0.14, 2.2, 0); seg2.rotation.z = -0.18;
-      const parts = [{ mesh: seg1, color: BARK }, { mesh: seg2, color: BARK }];
-      for (let k = 0; k < 7; k++) {
-        // 잎: 납작하게 누른 타원 — 각진 판 대신 끝이 둥근 잎 모양이 된다
-        const leaf = B.MeshBuilder.CreateSphere('isl_pl' + k, { diameter: 1, segments: 5 }, I.scene);
-        const a = (k / 7) * Math.PI * 2;
-        leaf.scaling.set(1.5, 0.07, 0.36);
-        leaf.position.set(0.26 + Math.cos(a) * 0.74, 2.84, Math.sin(a) * 0.74);
-        leaf.rotation.y = -a;
-        leaf.rotation.z = -0.46;                        // 끝이 처지도록 기울인다
-        parts.push({ mesh: leaf, color: k % 2 ? LEAF_A : LEAF_B });
-      }
-      const palm = paintMerge('isl_palm', parts);
-      rebuildNormals(palm);                             // 납작하게 누른 잎은 법선이 깨지기 쉬워 다시 계산한다
-      thin(palm, sampleWide(20, 38, LOW ? 6 : 12), 0);
-      if (I.shadow) I.shadow.addShadowCaster(palm, false);
+      const mkPalm = (name, la, lb) => {
+        const seg1 = B.MeshBuilder.CreateCylinder(name + 'S1', { diameterTop: 0.20, diameterBottom: 0.28, height: 1.5, tessellation: 6 }, I.scene);
+        seg1.position.y = 0.75;
+        const seg2 = B.MeshBuilder.CreateCylinder(name + 'S2', { diameterTop: 0.16, diameterBottom: 0.20, height: 1.5, tessellation: 6 }, I.scene);
+        seg2.position.set(0.14, 2.2, 0); seg2.rotation.z = -0.18;
+        const parts = [{ mesh: seg1, color: BARK }, { mesh: seg2, color: BARK }];
+        for (let k = 0; k < 7; k++) {
+          // 잎: 납작하게 누른 타원 — 각진 판 대신 끝이 둥근 잎 모양이 된다
+          const leaf = B.MeshBuilder.CreateSphere(name + 'Pl' + k, { diameter: 1, segments: 5 }, I.scene);
+          const a = (k / 7) * Math.PI * 2;
+          leaf.scaling.set(1.5, 0.07, 0.36);
+          leaf.position.set(0.26 + Math.cos(a) * 0.74, 2.84, Math.sin(a) * 0.74);
+          leaf.rotation.y = -a;
+          leaf.rotation.z = -0.46;                        // 끝이 처지도록 기울인다
+          parts.push({ mesh: leaf, color: k % 2 ? la : lb });
+        }
+        const palm = paintMerge(name, parts);
+        rebuildNormals(palm);                             // 납작하게 누른 잎은 법선이 깨지기 쉬워 다시 계산한다
+        return palm;
+      };
+      const spots = sampleWide(20, 38, LOW ? 6 : 12);
+      const palmA = mkPalm('isl_palm', LEAF_A, LEAF_B);
+      const palmB = mkPalm('isl_palm2', LEAF_C, LEAF_D);
+      thin(palmA, spots.filter((_, i) => i % 2 === 0), 0);
+      thin(palmB, spots.filter((_, i) => i % 2 === 1), 0);
+      if (I.shadow) { I.shadow.addShadowCaster(palmA, false); I.shadow.addShadowCaster(palmB, false); }
     }
     // 덤불: 잎 덩어리 2개
     {
@@ -746,11 +795,12 @@
     pring.isPickable = false;
     pring.material = mat('pring', PAL.mint, PAL.mint);
     glowAdd(pring);
+    I.pring = pring;                                        // ★ v1.95 숨결 애니메이션용 참조
     I.cam = new B.ArcRotateCamera('islCam', -Math.PI / 2, 1.12, 13, new B.Vector3(startPos.x, 1.4, startPos.z), I.scene);
     I.cam.lowerRadiusLimit = 8;
     I.cam.upperRadiusLimit = 22;
     I.cam.lowerBetaLimit = 0.5;
-    I.cam.upperBetaLimit = 1.38;
+    I.cam.upperBetaLimit = 1.47;   // ★ v1.95 1.38→1.47 — 하늘의 태양 원반이 프레임에 들어오게(지면 위 5.8° 유지)
     I.cam.minZ = 0.3;
     I.cam.maxZ = 800;
     I.cam.panningSensibility = 0;
@@ -804,6 +854,9 @@
     } else if (type === 'monster') {
       const b = put(B.MeshBuilder.CreateSphere('isl_mbody', { diameter: 1.6, segments: 12 }, S), PAL.monster, 0, 1.0, 0);
       b.scaling.y = 0.85;
+      // ★ 2026-12-07 (v1.95) 배 무늬 — 앞면 아래에 어두운 패치(오개념 몬스터 실루엣 강조)
+      const belly = put(B.MeshBuilder.CreateSphere('isl_mbelly', { diameter: 1.3, segments: 8 }, S), [0.42, 0.27, 0.66], 0, 0.72, 0.55);
+      belly.scaling.z = 0.45;
       [-1, 1].forEach((side) => {
         const h = put(Cyl('isl_mhorn', { diameterTop: 0, diameterBottom: 0.25, height: 0.45, tessellation: 6 }), PAL.darkStone, side * 0.35, 1.65, 0);
         h.rotation.z = -side * 0.35;
@@ -815,6 +868,12 @@
       put(Cyl('isl_t1', { diameter: 1.4, height: 0.35, tessellation: 12 }), PAL.stone, 0, 0.18, 0);
       put(Cyl('isl_t2', { diameter: 0.8, height: 0.9, tessellation: 12 }), PAL.stone, 0, 0.8, 0);
       put(Cyl('isl_t3', { diameter: 1.2, height: 0.16, tessellation: 12 }), PAL.stone, 0, 1.33, 0);
+      // ★ 2026-12-07 (v1.95) 모서리 기둥 4개 — 받침 네 모서리(시련의 방 골격이 단단해 보인다)
+      for (let k = 0; k < 4; k++) {
+        const ta = Math.PI / 4 + k * Math.PI / 2;
+        put(Cyl('isl_tcp' + k, { diameter: 0.16, height: 0.55, tessellation: 6 }, S), PAL.stone,
+          Math.cos(ta) * 0.52, 0.44, Math.sin(ta) * 0.52);
+      }
       const ring = bare(B.MeshBuilder.CreateTorus('isl_ring', { diameter: 1.1, thickness: 0.07, tessellation: 24 }, S), 0, 0, 0);
       ring.rotation.x = Math.PI / 2;                     // 세운 고리
       bare(B.MeshBuilder.CreatePolyhedron('isl_rune', { type: 1, size: 0.22 }, S), 0, 0, 0);
@@ -827,6 +886,10 @@
         const th = k * Math.PI / 3;
         put(B.MeshBuilder.CreateBox('isl_a4', { width: 0.22, height: 0.7, depth: 0.22 }, S), PAL.stone, Math.cos(th) * 1.05, 0.9, Math.sin(th) * 1.05);
       }
+      // ★ 2026-12-07 (v1.95) 공양 그릇 2개 — 두 번째 받침 위 양쪽(가르침을 모아 두는 곳 인상)
+      [-1, 1].forEach((s) => {
+        put(Cyl('isl_abowl' + (s + 1), { diameter: 0.24, height: 0.1, tessellation: 8 }, S), [0.72, 0.58, 0.32], s * 0.62, 0.6, 0.3);
+      });
       bare(B.MeshBuilder.CreateSphere('isl_ao', { diameter: 0.6, segments: 10 }, S), 0, 0, 0);
       coreCol = PAL.gold; coreY = 1.4;
     } else if (type === 'camp') {
@@ -837,6 +900,16 @@
         log.rotation.y = k * 1.05;
         put(log, PAL.wood, 1.4, 0.1, 0);
       }
+      // ★ 2026-12-07 (v1.95) 모닥불 돌레 — 불꿘(1.4, 0, 0) 주위 돌 5개(안전하고 아늑해 보인다)
+      for (let k = 0; k < 5; k++) {
+        const fa = (k / 5) * Math.PI * 2 + 0.4;
+        const st = put(B.MeshBuilder.CreatePolyhedron('isl_fst' + k, { type: 1, size: 0.17 }, S), PAL.stone,
+          1.4 + Math.cos(fa) * 0.5, 0.09, Math.sin(fa) * 0.5);
+        st.rotation.y = k * 1.3;
+      }
+      // ★ v1.95 침낭 — 텐트 입구 쪽 바닥에(캠프가 «살고 있는 곳» 처럼 보이게)
+      const bed = put(B.MeshBuilder.CreateBox('isl_bed', { width: 0.62, height: 0.13, depth: 0.42 }, S), [0.55, 0.72, 0.62], 0.66, 0.07, 0.7);
+      bed.rotation.y = 0.7;
       bare(Cyl('isl_flame', { diameterTop: 0, diameterBottom: 0.42, height: 0.65, tessellation: 6 }), 1.4, 0, 0);
       coreCol = PAL.fire; coreY = 0.7;
     } else if (type === 'boss') {
@@ -1273,6 +1346,7 @@
     // 카메라는 플레이어를 따라간다
     const tgt = I.player.position.add(new window.BABYLON.Vector3(0, 1.4, 0));
     I.cam.target = window.BABYLON.Vector3.Lerp(I.cam.target, tgt, Math.min(1, dt * 6));
+    if (I.pring) I.pring.scaling.setAll(1 + 0.045 * Math.sin(I.t * 2.6));   // ★ v1.95 발밑 고리 숨결
     pickShards(view);
     updatePrompt(view);
     watchFps(dt);
@@ -1393,7 +1467,7 @@
     I.scene = null; I.engine = null; I.cam = null; I.player = null;
     I.nodes = new Map(); I.shards = []; I.paths = []; I.anims = {}; I.animName = '';
     I.mats = {}; I.tpl = {}; I.campFx = [];
-    I.sun = null; I.shadow = null; I.glow = null; I.skyTex = null;
+    I.sun = null; I.shadow = null; I.glow = null; I.skyTex = null; I.sunDisc = null; I.sunTex = null; I.pring = null;
     I.seaTex = null; I.seaGlint = null; I.foamMat = null; I.terrain = null; I.debrisSpin = null; I.flag = null; I.dotTex = null;
     I.deco = []; I.fallback = null; I.motes = null; I.debrisSpin = null;
     I.clouds = []; I.grassTex = null;

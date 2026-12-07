@@ -395,8 +395,8 @@ await test('탑: 같은 입력이면 같은 덱(GET/POST 가 같은 문장을 �
 
 // ---------- 6. 버전 일관성 ----------
 // 현재 릴리스 minor. 버전을 올릴 때 package.json · index.html · HANDOFF.md 와 함께 이 값도 올린다.
-const CURRENT_MINOR = '1.93';
-await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.93)를 가리키고 서로 같다', async () => {
+const CURRENT_MINOR = '1.95';
+await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리스(1.95)를 가리키고 서로 같다', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
   const hand = fs.readFileSync(path.join(ROOT, 'HANDOFF.md'), 'utf8');
@@ -412,6 +412,40 @@ await test('버전: package.json · index.html · HANDOFF.md 가 현재 릴리�
   // ?v= 캐시 버스터는 세 곳이 같아야 한다(HANDOFF §10)
   const busters = [...html.matchAll(/\?v=([\w]+)/g)].map(m => m[1]);
   assert.ok(busters.length >= 3 && new Set(busters).size === 1, `?v= 불일치: ${busters}`);
+});
+
+// ---------- 6-1. 3D 대세계 지도 확장 (v1.94) ----------
+//  world.js 는 브라우저 전용이라 여기서는 «소스 계약» 만 지킨다: 지도 크기·걷는 반경·빠른 이동 거점 수,
+//  그리고 PointLight 예산(생성 지점 3곳 = 모닥불·별·샘 → v1.73 레드라인 «9개 불변»)이 되돌아가지 않았는지.
+await test('대세계: 지형 320·경계 112·바깥 거점 5곳(빠른 이동 13)·PointLight 생성 지점 3곳·모닥불 3곳 유지', async () => {
+  const w = fs.readFileSync(path.join(ROOT, 'public/world.js'), 'utf8');
+  const num = (re) => { const m = w.match(re); assert.ok(m, re + ' 를 찾지 못함'); return parseFloat(m[1]); };
+  assert.ok(num(/const WORLD_SIZE = ([\d.]+);/) >= 300, '지형 크기가 300 미만으로 되돌아감');
+  assert.ok(num(/const EDGE_R = ([\d.]+);/) >= 100, '걷는 반경이 100 미만으로 되돌아감');
+  assert.equal((w.match(/new BABYLON\.PointLight\(/g) || []).length, 3, 'PointLight 생성 지점이 3곳(모닥불·별·샘)이 아니다');
+  assert.equal((w.match(/(?<!function )makeCampfire\(/g) || []).length, 3, '모닥불(각 1개 = PointLight 1개) 호출이 3곳을 넘었다');
+  for (const id of ['ruins', 'forest', 'omill', 'flower', 'hill']) {
+    assert.ok(w.includes("id: '" + id + "'"), '빠른 이동 거점 누락: ' + id);
+  }
+  assert.equal((w.match(/id: '[a-z0-9]+'/g) || []).length, 13, '빠른 이동 거점 수가 13이 아니다');
+});
+
+// ---------- 6-2. 3D 두 씬 정밀화 (v1.95) ----------
+//  두 씬의 «정밀화 자산» 이 제거되지 않았는지 + 라이트/난수 규율이 그대로인지(소스 계약).
+await test('대세계 정밀화: 거점 소품(주두·아치·버섯·허수아비·꽃아치·마룻돌·돌무덤) 유지·PointLight 3곳 불변', async () => {
+  const w = fs.readFileSync(path.join(ROOT, 'public/world.js'), 'utf8');
+  for (const key of ['ruinCap', 'ruinArch', 'ruinStele', 'fheartMush', 'millCrow', 'fhArch', 'hlCap', 'hlBunt', 'hlCairn']) {
+    assert.ok(w.includes(key), 'v1.95 거점 소품 누락: ' + key);
+  }
+  assert.equal((w.match(/new BABYLON\.PointLight\(/g) || []).length, 3, 'PointLight 생성 지점이 3곳이 아니다(v1.95 정밀화가 예산을 넘김)');
+  assert.equal((w.match(/const BUTTERFLY_SPOTS = \[\[1\.8, 9\.5\], \[-6\.5, -1\.5\], \[9\.5, 8\.2\], \[-14\.5, 14\.0\], \[-5, 93\], \[94, -13\]\]/) || []).length, 1, '나비 지점이 6곳(꽃 언덕·숲의 심장 포함)이 아니다');
+});
+await test('섬 정밀화: 태양 원반·젖은 모래·나무 색 변형·모닥불 돌레·나비 규율(island.js) 유지', async () => {
+  const i2 = fs.readFileSync(path.join(ROOT, 'public/island.js'), 'utf8');
+  for (const key of ["'isl_sun'", "'wetsand'", "'isl_treeRound2'", "'isl_palm2'", 'isl_fst', 'isl_bed', 'isl_abowl', 'isl_tcp', 'isl_mbelly']) {
+    assert.ok(i2.includes(key), 'v1.95 섬 정밀화 누락: ' + key);
+  }
+  assert.equal((i2.match(/new B\.PointLight\(/g) || []).length, 1, '섬 PointLight 가 캠프 1곳(기존) 외에 늘었다');
 });
 
 // ---------- 14. 루미 원정대 엔진 (lib/expedition.js) ----------
