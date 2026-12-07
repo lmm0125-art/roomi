@@ -30,7 +30,7 @@ step "1. 데모 계정 만들기 (7일치 기록, Lv.5, 스트릭 6)"
 BOOT_TOKEN=$(curl -s -X POST "$B/api/user" -H 'Content-Type: application/json' -d '{"nickname":"발표준비"}' | json user.token)
 SEED_TOKEN=$(curl -s -X POST "$B/api/demo/seed" -H "X-Token: $BOOT_TOKEN" -H 'Content-Type: application/json' -d '{}' | json token)
 echo "데모 계정 토큰 준비됨 (길이 ${#SEED_TOKEN})"
-curl -s -X POST "$B/api/demo/lamps" -H "X-Token: $SEED_TOKEN" -H 'Content-Type: application/json' -d '{}' | json 'topics.join(", ")' | sed 's/^/등불 3개 켜짐: /'
+curl -s -X POST "$B/api/demo/lamps" -H "X-Token: $SEED_TOKEN" -H 'Content-Type: application/json' -d '{}' | json 'topics.join(", ")' | sed 's/^/등불 6개 켜짐: /'
 
 step "2. 아이가 설명하기 — 맞는 설명 (루미가 칭찬 없이 다음 질문을 한다)"
 curl -s -X POST "$B/api/chat/explain" -H "X-Token: $SEED_TOKEN" -H 'Content-Type: application/json' \

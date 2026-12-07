@@ -2827,3 +2827,16 @@ h2 i[data-icon] svg,h3 i[data-icon] svg,b i[data-icon] svg{vertical-align:-3px;m
 .cs-ctl.cs-close{color:#9b3a3a}
 .cs-end{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:10px 0;padding:12px;border-radius:14px;background:#fff;border:1px solid #cfe0f5;font-size:12.5px;color:var(--ink-2)}
 .cs-end button{margin-top:2px}
+
+/* ★ v1.93 이번 주 목표·시즌 미션 — 눌러서 바로 하러 가는 버튼 */
+button.goal-row, button.season-task{width:100%;font:inherit;text-align:left;cursor:pointer;
+  transition:transform .12s, box-shadow .12s, border-color .12s}
+button.goal-row{display:block;color:inherit}
+button.goal-row:hover, button.season-task:hover{border-color:#9db8f2;box-shadow:0 4px 12px rgba(47,111,237,.12);transform:translateY(-1px)}
+button.goal-row:active, button.season-task:active{transform:translateY(0)}
+button.goal-row:focus-visible, button.season-task:focus-visible{outline:2px solid #2f6fed;outline-offset:2px}
+button.goal-row.done, button.season-task.done{cursor:default}
+button.goal-row.done:hover, button.season-task.done:hover{transform:none;box-shadow:none}
+.goal-top .go-arrow{font-style:normal;color:#2f6fed;font-weight:800;margin-left:4px}
+.goal-how{margin-top:5px;font-size:10.5px;font-weight:600;color:#6b7c93}
+.season-task:not(.done) .st-state{color:#2f6fed}

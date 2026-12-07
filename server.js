@@ -2687,27 +2687,37 @@ app.post('/api/demo/warm', async (req,res)=>{
     res.json({ ok:false, ms: Date.now() - t0 });
   }
 });
+// ★ v1.93 데모 등불 — 등불 패널의 네 가지 상태(수정·밝음·흐림·위험)와 선수개념 잠금, SOS 안개 배너가
+//   데모에서 «한눈에» 보이도록 날짜를 달리해 심는다. 감쇠는 fogDecay 가 lit_day 로 계산(여기서 숫자를 지어내지 않음).
+//   주제는 knowledge_cards 에 있는 이름만 쓴다 — 탑 출제·선수개념(prereq)이 그대로 동작한다.
+//   «원래 말» 은 source='explain:verified' 로 저장해야 탑이 그 문장을 쓴다(towerOriginalFor).
+const DEMO_LAMPS = [
+  // [주제, 며칠 전, reinforce, crystal, 아이가 가르친 말]
+  ['변수',        6, 3, 1, '변수는 이름표 붙인 상자라서 값을 넣었다 뺐다 할 수 있어'],
+  ['조건문',      0, 1, 0, '조건문은 초록불이면 건너고 빨간불이면 멈추는 것처럼 길을 고르는 거야'],
+  ['리스트',      1, 1, 0, '리스트는 기차 칸처럼 여러 값을 순서대로 담아 두는 거야'],
+  ['소수',        2, 1, 0, '소수는 1을 10칸으로 나눈 것 중 몇 칸인지 점 뒤에 쓰는 수야'],
+  ['분수의 덧셈', 5, 1, 0, '분모가 같으면 분자끼리 더하면 돼'],
+  ['반복문',      7, 1, 0, '반복문은 같은 일을 정해진 횟수만큼 되풀이하는 거야'],
+];
+function seedDemoLamps(uid){
+  for(const [topic, ago, reinforce, crystal, said] of DEMO_LAMPS){
+    db.prepare(`INSERT INTO memory_lamps(user_id,topic,lit_day,reinforce,crystal,immune_day,extra_decay)
+      VALUES(?,?,?,?,?,NULL,0)
+      ON CONFLICT(user_id,topic) DO UPDATE SET lit_day=excluded.lit_day, reinforce=excluded.reinforce,
+        crystal=excluded.crystal, immune_day=NULL, extra_decay=0`)
+      .run(uid, topic, dayKST(-ago), reinforce, crystal);
+    upsertMemory(uid, { kind:'taught', key:'taught:'+topic, value:said, confidence:0.9, source:'explain:verified' });
+  }
+  return DEMO_LAMPS.map(x=>x[0]);
+}
 app.post('/api/demo/lamps', (req,res)=>{
   const u = authUser(req);
   if(!u) return res.status(401).json({error:'로그인이 필요해요'});
-  const day = today();
-  const seeds = [
-    ['분수',  1], ['반복문', 3], ['소수', 5],
-  ];
-  try{
-    for(const [topic, ago] of seeds){
-      const lit = dayKST(-ago);
-      db.prepare(`INSERT INTO memory_lamps(user_id,topic,lit_day,reinforce,crystal,immune_day,extra_decay)
-        VALUES(?,?,?,1,0,NULL,0)
-        ON CONFLICT(user_id,topic) DO UPDATE SET lit_day=excluded.lit_day, crystal=0, immune_day=NULL`)
-        .run(u.id, topic, lit);
-      db.prepare(`INSERT INTO user_memories(user_id,kind,key,value,updated_at)
-        VALUES(?,?,?,?,datetime('now','+9 hours'))
-        ON CONFLICT(user_id,kind,key) DO UPDATE SET updated_at=datetime('now','+9 hours')`)
-        .run(u.id, 'taught', 'taught:'+topic, topic+' 이야기 (데모)');
-    }
-  }catch(e){ return res.status(500).json({error:'데모 등불을 켜지 못했어요'}); }
-  res.json({ ok:true, topics: seeds.map(x=>x[0]) });
+  let topics;
+  try{ topics = seedDemoLamps(u.id); }
+  catch(e){ return res.status(500).json({error:'데모 등불을 켜지 못했어요'}); }
+  res.json({ ok:true, topics });
 });
 
 app.post('/api/demo/seed', (req,res)=>{
@@ -2928,8 +2938,16 @@ app.post('/api/demo/seed', (req,res)=>{
       .run(did, 1, `${today()} 09:10:00`, 30);
   }catch(e){}
 
+  // 13) ★ v1.93 기억 등불 6개(수정·밝음·흐림·위험) — 예전엔 시드가 등불을 안 심어 «성장» 탭이 비어 보였다.
+  //   teach_count 도 여기서 맞춘다(wipeUserData 는 users 행을 지우지 않아 지난 발표의 숫자가 남아 있었다).
+  //   9 = 다음 배지 9/10 — 시연에서 한 번 가르치면 배지를 받는 장면을 보여 줄 수 있다.
+  try{
+    seedDemoLamps(did);
+    db.prepare('UPDATE users SET teach_count=9 WHERE id=?').run(did);
+  }catch(e){ console.warn('[demo/seed] memory_lamps:', e.message); }
+
   res.json({ ok:true, token, nickname, uid: did,
-    summary:'Lv.5 · 320셀 · 계획 1/3 · 목표 3개 · 친구 2명(미읽음 3) · 우편 3통 · 기억 6 · 7일 리포트' });
+    summary:'Lv.5 · 320셀 · 계획 1/3 · 목표 3개 · 친구 2명(미읽음 3) · 우편 3통 · 기억 6 · 등불 6 · 7일 리포트' });
 });
 
 // ★ P0-4 데이터 삭제(데모 환경 개인정보 리셋): 내 계정 관련 행 전부 삭제

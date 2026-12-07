@@ -2466,6 +2466,8 @@
     W.quizOpen = false;
     const box = $('#world-quiz');
     if (box) box.classList.add('hidden');
+    // ★ v1.93: 지혜의 샘을 풀었으면 방의 «시즌 미션» 숫자도 갱신
+    if (typeof window.refreshWeekPanel === 'function') window.refreshWeekPanel();
   }
 
   async function answerWorldQuiz(i, choice, btn) {
@@ -6538,7 +6540,16 @@
     // v1.44: 정비 완료 직후 마을의 등만 다시 켠다.
     // ★ 2026-11-21 (v1.73) fx 창구 — 2·3단계(낮밤/날씨/바람 흔들림) 와 설정 UI 가 소비한다.
     //   World.fx.set('birds', false) / World.fx.apply('low') / World.fx.tier()
-    window.World = { open: openWorld, close: closeWorld, refresh: loadWorldQuests,
+    // ★ v1.93 openLesson: 방의 «지혜의 샘 1곳» 미션에서 바로 — 마을을 열고 안 푼 샘 문제를 띄운다.
+    async function openWorldLesson() {
+      await openWorld();
+      if (!W.open) return;
+      if (!W.lessons) await loadWorldLessons();
+      const i = (W.lessons || []).findIndex((st) => !st.solved);
+      if (i >= 0) openWorldQuiz(i);
+      else if (typeof toast === 'function') toast('오늘 지혜의 샘은 모두 풀었어! 마을을 둘러봐');
+    }
+    window.World = { open: openWorld, openLesson: openWorldLesson, close: closeWorld, refresh: loadWorldQuests,
       refreshThoughts: loadThoughtSummary, refreshVillage: refreshCampaignVisuals,
       fx: { set: setWorldFx, apply: applyWorldQuality, tier: () => W.fxTier } };
   } catch (e) { }

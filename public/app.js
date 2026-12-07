@@ -4667,7 +4667,7 @@ async function runDemoTour(){
       return { text: s.summary, data: s };
     });
 
-    await step('2. 등불 3개 켜기 (분수 · 반복문 · 소수)', async ()=>{
+    await step('2. 기억 등불 6개 켜기 (수정 · 밝음 · 흐림 · 위험)', async ()=>{
       const r = await api('/api/demo/lamps', {});
       return { text: '켜진 등불: ' + r.topics.join(', '), data: r };
     });
@@ -5154,10 +5154,13 @@ function renderGoals(){
   if(!box || !r) return;
   const rows = (r.goals||[]).map(g=>{
     const pct = Math.round((g.progress / Math.max(1, g.target)) * 100);
-    return `<div class="goal-row ${g.done?'done':''}">
-      <div class="goal-top"><b>${esc(g.title)}</b><span>${g.progress}/${g.target}${esc(g.unit||'')}</span></div>
+    // ★ v1.93: 목표 줄을 «보기만 하는 카드» 에서 «눌러서 바로 하러 가는 버튼» 으로.
+    return `<button type="button" class="goal-row goal-go ${g.done?'done':''}" data-goal="${esc(g.id)}"
+        aria-label="${esc(g.title)} ${g.done?'완료':'하러 가기'}">
+      <div class="goal-top"><b>${esc(g.title)}</b><span>${g.progress}/${g.target}${esc(g.unit||'')}${g.done?' ✓':' <i class="go-arrow">→</i>'}</span></div>
       <div class="goal-bar"><i style="width:${Math.min(100,pct)}%"></i></div>
-    </div>`;
+      ${g.done ? '' : `<div class="goal-how">${esc(GOAL_HOW[g.type] || '눌러서 시작하기')}</div>`}
+    </button>`;
   }).join('');
   // ★ v1.59: 보상 문장은 패널 하단(#week-reward) 한 곳에만 — 통합 패널에서 중복 노출을 막는다.
   let extra = '';
@@ -5171,8 +5174,48 @@ function renderGoals(){
   if(wr) wr.textContent = r.claimed ? '🎉 주간 목표 달성! 보상 받았어요'
     : (r.allDone ? '🎉 모두 달성했어! 보상을 받아 줘' : '3개 모두 달성하면 +30셀');
   $('#goal-claim')?.addEventListener('click', claimGoals);
+  $$('#goals-list [data-goal]').forEach(b=>b.addEventListener('click', ()=>{
+    const g = (r.goals||[]).find(x=>x.id === b.dataset.goal); if(g) startGoal(g);
+  }));
   try{ renderToday3(); }catch(e){}
 }
+// ★ v1.93 주간 목표 → 실제 활동 연결. 진행도는 서버 goalProgress() 가 같은 로그를 세므로
+//   여기서는 «그 로그가 쌓이는 화면» 으로 보내기만 한다(클라이언트가 진행도를 올리지 않는다).
+const GOAL_HOW = {
+  concept: '루미와 대화로 개념 하나 풀기',
+  solve:   '막힌 문제를 스스로 끝까지 풀기',
+  puzzle:  '오늘의 퍼즐 3문제 (하루 1번)',
+  game:    '게임 화면에서 미니게임 한 판',
+  plan:    '오늘의 학습 계획 모두 체크하기',
+};
+async function startGoal(g){
+  if(g.done){ toast('이 목표는 벌써 달성했어! 🎉'); return; }
+  if(g.type === 'puzzle'){ openPuzzle(); return; }
+  if(g.type === 'game'){ goNav('games'); return; }
+  if(g.type === 'plan'){
+    const steps = (state.plan && state.plan.plan && state.plan.plan.steps) || [];
+    const next = steps.find(s=>!s.done);
+    if(next){ startPlanStep(next.id); return; }
+    const pp = $('.plan-panel'); if(pp) pp.scrollIntoView({behavior:'smooth', block:'center'});
+    toast('오늘 계획은 다 했어! 내일 계획도 끝내면 올라가요');
+    return;
+  }
+  // concept / solve — 학습 모드 대화. 문제를 «스스로» 풀어야 solved 로 기록된다.
+  await chatOpen();
+  chatModeSet('learn');
+  const input = $('#chat-text');
+  if(input) input.value = g.type === 'concept'
+    ? `이번 주 목표 «${g.title}» 하고 싶어!`
+    : `이번 주 목표 «${g.title}» 할래. 문제 하나 같이 풀어 줘!`;
+  sendChat(false);
+}
+// 활동을 마치고 돌아오면 «이번 주» 패널 숫자를 다시 센다(짧은 시간 안 중복 호출은 묶는다).
+let _weekRefreshT = 0;
+function refreshWeekPanel(){
+  clearTimeout(_weekRefreshT);
+  _weekRefreshT = setTimeout(()=>{ if(!state.user) return; loadGoals(); loadSeason(); }, 400);
+}
+window.refreshWeekPanel = refreshWeekPanel;
 async function claimGoals(){
   try{
     const r = await api('/api/goals/claim', {});
@@ -5338,7 +5381,7 @@ async function openReview(){
 }
 function renderReview(){
   const c = state.reviewCards[state.reviewIndex];
-  if(!c){ $('#review-modal').classList.add('hidden'); return; }
+  if(!c){ $('#review-modal').classList.add('hidden'); refreshWeekPanel(); return; }
   $('#review-topic').textContent = c.topic ? `${c.topic} · ${c.wrongCount}번 틀림` : `${c.wrongCount}번 틀린 문제`;
   $('#review-question').textContent = c.question;
   $('#review-options').innerHTML = (c.options||[]).map((o,i)=>
@@ -5533,6 +5576,7 @@ function chatClose(){
   const ws = $('#world-screen'); if (ws) ws.classList.remove('chatting');
   if (window.__worldState) window.__worldState.chatOpen = false;
   setRobotMode('idle');    // ★ v1.58: 대화가 닫히면 다시 자유롭게
+  refreshWeekPanel();      // ★ v1.93: 대화로 목표를 채웠으면 «이번 주» 숫자를 바로 갱신
   stopStudyTimer();        // ★ v1.61: 학습 시간도 멈춘다
   // ★ 2026-11-21 (v1.74) C2: 대화 창을 «스스로 닫는» 것도 자연스러운 마무리 지점이다.
   notifyNaturalBreak();
@@ -8844,12 +8888,15 @@ async function loadSeason(){
   try{
     const r = await api('/api/season/board');
     const nm = $('#season-name'); if(nm) nm.textContent = r.name || '시즌';
+    // ★ v1.93: 시즌 미션도 눌러서 바로 하러 간다.
     box.innerHTML = (r.tasks||[]).map(t=>`
-      <div class="season-task ${t.done?'done':''}">
+      <button type="button" class="season-task ${t.done?'done':''}" data-season="${esc(t.key)}"
+          aria-label="${esc(t.title)} ${t.done?'완료':'하러 가기'}">
         <span class="st-ico">${t.icon}</span>
         <span class="st-title">${esc(t.title)}</span>
-        <span class="st-state">${t.done?'완료':(t.count||0)+'회'}</span>
-      </div>`).join('');
+        <span class="st-state">${t.done?'완료 ✓':'하러 가기 →'}</span>
+      </button>`).join('');
+    $$('#season-tasks [data-season]').forEach(b=>b.addEventListener('click', ()=>startSeasonTask(b.dataset.season, b.classList.contains('done'))));
     const f = $('#season-bar-fill'); if(f) f.style.width = Math.round((r.done/r.total)*100)+'%';
     $('#season-progress').textContent = `${r.done} / ${r.total}`;
     const btn = $('#season-claim');
@@ -8859,6 +8906,19 @@ async function loadSeason(){
       else { btn.textContent = `보상 받기 +${r.reward}셀`; btn.disabled = false; }
     }
   }catch(e){}
+}
+async function startSeasonTask(key, done){
+  if(done){ toast('이 미션은 벌써 끝냈어! 🎉'); return; }
+  if(key === 'review'){
+    // 복습 카드는 «오늘 기한» 인 것만 풀 수 있다 — 없으면 왜 없는지 알려 준다.
+    openReview(); return;
+  }
+  if(key === 'lesson'){
+    if(window.World && World.openLesson){ World.openLesson(); return; }
+    if(window.World && World.open){ World.open(); return; }
+    toast('AI 마을을 불러오지 못했어요'); return;
+  }
+  if(key === 'friend'){ goNav('friends'); toast('친구 방에 응원이나 방명록을 남겨 봐!'); return; }
 }
 async function claimSeason(){
   try{
