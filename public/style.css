@@ -2840,3 +2840,23 @@ button.goal-row.done:hover, button.season-task.done:hover{transform:none;box-sha
 .goal-top .go-arrow{font-style:normal;color:#2f6fed;font-weight:800;margin-left:4px}
 .goal-how{margin-top:5px;font-size:10.5px;font-weight:600;color:#6b7c93}
 .season-task:not(.done) .st-state{color:#2f6fed}
+
+/* ★ v1.96 대화 창 크게 보기 — 머리의 ⤢ 버튼으로 전환. 대화가 길어져도 읽기 쉽게 폭·높이·글자를 키운다. */
+.chat-panel{transition:width .22s var(--ease),height .22s var(--ease)}
+.chat-size svg{display:block}
+/* 작은 창은 머리 버튼이 하나 늘어 이름 칸이 좁아진다 — 간격을 줄이고 부제는 크게 볼 때만 보인다 */
+.chat-panel:not(.is-large):not(.in-world) .chat-head{gap:7px}
+.chat-panel:not(.is-large):not(.in-world) .chat-head-text span{display:none}
+.chat-head-text{min-width:0}
+.chat-panel.is-large{width:min(820px,calc(100vw - 48px));height:calc(100vh - 132px);max-height:none}
+.chat-panel.is-large .chat-log{padding:18px 24px;gap:10px}
+.chat-panel.is-large .msg{font-size:15px;max-width:74%}
+.chat-panel.is-large .msg.hint{font-size:13.5px}
+.chat-panel.is-large .chat-input input{font-size:15px}
+.chat-panel.in-world.is-large{width:min(900px,calc(100vw - 40px));height:calc(100vh - 40px)}
+@media (max-width:760px){
+  /* 좁은 화면은 이미 가로가 꽉 차므로 «크게» = 위쪽까지 늘리기 */
+  .chat-panel.is-large{width:auto;top:12px;height:auto;max-height:none}
+  .chat-panel.in-world.is-large{width:calc(100vw - 16px);top:8px;height:auto}
+}
+@media (prefers-reduced-motion:reduce){ .chat-panel{transition:none} }

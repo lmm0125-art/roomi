@@ -8233,6 +8233,26 @@ window.addEventListener('pointerup', rpPressEnd);
 window.addEventListener('blur', rpPressEnd);
 $('#chat-fab')?.addEventListener('click', chatOpen);
 $('#chat-close')?.addEventListener('click', chatClose);
+// ★ v1.96 대화 창 크기 전환 — 대화가 길어지면 크게 보고, 다시 원래 크기로 돌린다. 선택은 이 기기에 기억한다.
+const CHAT_SIZE_ICON = {
+  grow:   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  shrink: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
+};
+function setChatLarge(on){
+  const p = $('#chat-panel'), b = $('#chat-size');
+  if(!p || !b) return;
+  p.classList.toggle('is-large', !!on);
+  b.innerHTML = on ? CHAT_SIZE_ICON.shrink : CHAT_SIZE_ICON.grow;
+  b.title = on ? '원래 크기로' : '크게 보기';
+  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  try{ localStorage.setItem('roomi_chat_large', on ? '1' : '0'); }catch(e){}
+  // 크기가 바뀌어도 마지막 말풍선이 보이도록 아래로 붙인다
+  const log = $('#chat-log');
+  if(log) requestAnimationFrame(()=>{ log.scrollTop = log.scrollHeight; });
+}
+$('#chat-size')?.addEventListener('click', ()=> setChatLarge(!$('#chat-panel').classList.contains('is-large')));
+(function(){ let on = false; try{ on = localStorage.getItem('roomi_chat_large') === '1'; }catch(e){} setChatLarge(on); })();
 // ★ 2026-11-28 발표 보기 토글 — 켜진 상태는 브라우저에 남는다(발표 기기에서 한 번만 켜면 된다).
 $('#chat-present')?.addEventListener('click', ()=>setPresenter(!presenterOn()));
 setPresenter(presenterOn());
